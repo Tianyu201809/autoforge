@@ -97,6 +97,30 @@ test('creates local Agent projects and persists their conversation threads', asy
   assert.equal(events.some((event) => event.type === 'assistant_delta'), true)
 })
 
+test('includes the Autoforge contract in every turn for JavaScript and Python projects', async (t) => {
+  const { root, service, localInputs } = createHarness()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const javascriptProject = await service.createProject({ rootPath: root, name: 'JavaScript script', language: 'javascript', agentCliId: 'codex' })
+  await service.startTurn(javascriptProject.id, 'Create a script')
+  await service.startTurn(javascriptProject.id, 'Modify the script')
+
+  const javascriptInstructions = localInputs[0]?.developerInstructions ?? ''
+  assert.match(javascriptInstructions, /Mandatory Autoforge project contract/)
+  assert.match(javascriptInstructions, /autoforge\.json/)
+  assert.match(javascriptInstructions, /manifest\.env/)
+  assert.match(javascriptInstructions, /manifest\.params/)
+  assert.match(javascriptInstructions, /export async function run\(ctx\)/)
+  assert.match(javascriptInstructions, /Do not build, check, or import during chat/)
+  assert.equal(localInputs[1]?.developerInstructions, javascriptInstructions)
+
+  const pythonProject = await service.createProject({ rootPath: root, name: 'Python script', language: 'python', agentCliId: 'codex' })
+  await service.startTurn(pythonProject.id, 'Create a Python script')
+
+  assert.match(localInputs[2]?.developerInstructions ?? '', /async def run\(ctx\):/)
+  assert.match(localInputs[2]?.developerInstructions ?? '', /ctx\.sdk\.paths\.script_dir/)
+})
+
 test('rejects project creation without a supported local Agent', async (t) => {
   const { root, service } = createHarness()
   t.after(() => rmSync(root, { recursive: true, force: true }))
