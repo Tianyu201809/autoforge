@@ -1,5 +1,6 @@
 import { ATTACHMENT_LIMITS, type createProjectAttachmentStore } from './project-attachment-store'
 import { randomUUID } from 'node:crypto'
+import { isAbsolute, relative, resolve } from 'node:path'
 import type { LlmMessage, LlmStreamEvent } from '../../../shared/ai-types'
 import type {
   AiAgentEvent,
@@ -95,6 +96,15 @@ function parseManifest(content: string): ScriptManifest {
   const value: unknown = JSON.parse(content)
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('脚本清单内容无效')
   return value as ScriptManifest
+}
+
+function requireProjectRelativePath(rootPath: string, path: string): string {
+  if (typeof path !== 'string' || !isAbsolute(path)) throw new Error('Agent 文件路径必须是项目内绝对路径')
+  const relativePath = relative(resolve(rootPath), resolve(path))
+  if (!relativePath || relativePath === '.' || relativePath === '..' || relativePath.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) || isAbsolute(relativePath)) {
+    throw new Error('Agent 文件路径超出项目目录')
+  }
+  return relativePath.replace(/\\/g, '/')
 }
 
 export function createAgentService(options: AgentServiceOptions) {
@@ -245,7 +255,7 @@ export function createAgentService(options: AgentServiceOptions) {
     if (input.language !== 'javascript' && input.language !== 'python') throw new Error('项目语言无效')
     if (input.agentCliId) {
       if (input.profileId) throw new Error('项目只能选择一种 Agent 运行方式')
-      if (input.agentCliId !== 'codex' && input.agentCliId !== 'claude') throw new Error('所选 Agent CLI 尚未接入')
+      if (input.agentCliId !== 'codex' && input.agentCliId !== 'claude' && input.agentCliId !== 'gemini') throw new Error('所选 Agent CLI 尚未接入')
       if (!options.localAgents) throw new Error('本机 Agent CLI 运行时未初始化')
     } else {
       if (!input.profileId?.trim()) throw new Error('请选择模型配置或本机 Agent CLI')
@@ -360,6 +370,15 @@ export function createAgentService(options: AgentServiceOptions) {
       if (project.agentCliId) {
         if (!options.localAgents) throw new Error('本机 Agent CLI 运行时未初始化')
         const localChangedPaths = new Set<string>()
+        const emitLocalFileChanges = (paths: string[]) => {
+          for (const path of paths) localChangedPaths.add(path)
+          const changedPaths = [...localChangedPaths]
+          options.repository.updateTurn(projectId, assistantTurn.id, { changes: changedPaths })
+          safeEmit(onEvent, {
+            type: 'file_changes', projectId, turnId: assistantTurn.id,
+            changes: { applied: changedPaths, conflicts: [], rollbackFailed: [] }
+          })
+        }
         await options.localAgents.runTurn({
           projectId,
           agentCliId: project.agentCliId,
@@ -383,15 +402,24 @@ export function createAgentService(options: AgentServiceOptions) {
             safeEmit(onEvent, { type: 'assistant_delta', projectId, turnId: assistantTurn.id, text })
           },
           onActivity: (toolName) => safeEmit(onEvent, { type: 'tool_started', projectId, turnId: assistantTurn.id, toolName }),
-          onFileChanges: (paths) => {
-            for (const path of paths) localChangedPaths.add(path)
-            const changedPaths = [...localChangedPaths]
-            options.repository.updateTurn(projectId, assistantTurn.id, { changes: changedPaths })
-            safeEmit(onEvent, {
-              type: 'file_changes', projectId, turnId: assistantTurn.id,
-              changes: { applied: changedPaths, conflicts: [], rollbackFailed: [] }
-            })
-          }
+          onFileChanges: emitLocalFileChanges,
+          ...(project.agentCliId === 'gemini' ? {
+            readTextFile: (path: string) => options.workspace.readProjectFile(projectId, requireProjectRelativePath(project.rootPath, path)).content,
+            writeTextFile: async (path: string, content: string) => {
+              const relativePath = requireProjectRelativePath(project.rootPath, path)
+              const files = await options.workspace.listProjectFiles(projectId)
+              const existingFile = files.find((file) => file.path === relativePath)
+              const changes = await options.workspace.applyProjectChanges(
+                projectId,
+                [{ path: relativePath, content }],
+                { [relativePath]: existingFile?.sha256 ?? null }
+              )
+              if (changes.conflicts.length || changes.rollbackFailed.length || !changes.applied.includes(relativePath)) {
+                throw new Error(`写入项目文件失败：${relativePath}`)
+              }
+              emitLocalFileChanges(changes.applied)
+            }
+          } : {})
         })
         setStatus(projectId, 'ready')
         return finishTurn('complete')

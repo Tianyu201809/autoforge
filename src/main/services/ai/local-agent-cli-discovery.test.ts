@@ -81,3 +81,19 @@ test('marks a native Claude Code executable as compatible with stream-json sessi
   assert.equal(clis[0]?.id, 'claude')
   assert.equal(clis[0]?.integration, 'claude-stream-json')
 })
+
+test('marks the Gemini ACP launcher as compatible with ACP sessions', async () => {
+  const geminiPath = 'C:\\Users\\test\\AppData\\Roaming\\npm\\gemini.cmd'
+  const discovery = createLocalAgentCliDiscovery({
+    platform: 'win32',
+    env: { PATH: 'C:\\Users\\test\\AppData\\Roaming\\npm', LOCALAPPDATA: 'C:\\Users\\test\\AppData\\Local' },
+    homeDirectory: 'C:\\Users\\test',
+    exists: (path) => path === geminiPath,
+    isExecutable: (path) => path === geminiPath,
+    readVersion: async () => null
+  })
+
+  const clis = await discovery.discover()
+  assert.equal(clis[0]?.id, 'gemini')
+  assert.equal(clis[0]?.integration, 'gemini-acp')
+})

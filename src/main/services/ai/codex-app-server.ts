@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { extname } from 'node:path'
 import type { LocalAgentCli } from '../../../shared/local-agent-cli-types'
 import { createClaudeCliAgent } from './claude-cli-agent'
+import { createGeminiAcpAgent } from './gemini-acp-agent'
 
 const MAX_PROTOCOL_LINE_BYTES = 1024 * 1024
 const REQUEST_TIMEOUT_MS = 20_000
@@ -286,7 +287,7 @@ function killWindowsProcessTree(processId: number): Promise<void> {
 
 export interface LocalAgentTurnInput {
   projectId: string
-  agentCliId: 'codex' | 'claude'
+  agentCliId: 'codex' | 'claude' | 'gemini'
   rootPath: string
   threadId?: string
   message: string
@@ -296,6 +297,8 @@ export interface LocalAgentTurnInput {
   onDelta: (text: string) => void
   onActivity: (name: string) => void
   onFileChanges: (paths: string[]) => void
+  readTextFile?: (path: string) => string
+  writeTextFile?: (path: string, content: string) => Promise<void>
 }
 
 export interface CodexAppServerFactoryOptions {
@@ -373,11 +376,14 @@ export function createLocalAgentRuntime(options: {
   appVersion: string
   createFactory?: typeof createCodexAppServerFactory
   createClaudeAgent?: typeof createClaudeCliAgent
+  createGeminiAgent?: typeof createGeminiAcpAgent
 }): LocalAgentRuntime {
   const createFactory = options.createFactory ?? createCodexAppServerFactory
   const createClaudeAgent = options.createClaudeAgent ?? createClaudeCliAgent
+  const createGeminiAgent = options.createGeminiAgent ?? createGeminiAcpAgent
   let codexRuntime: ReturnType<typeof createCodexAppServerFactory> | null = null
   const claudeAgents = new Map<string, ReturnType<typeof createClaudeCliAgent>>()
+  const geminiAgents = new Map<string, ReturnType<typeof createGeminiAcpAgent>>()
 
   async function getCodexRuntime(): Promise<ReturnType<typeof createCodexAppServerFactory>> {
     if (codexRuntime) return codexRuntime
@@ -403,21 +409,40 @@ export function createLocalAgentRuntime(options: {
       await agent.runTurn(input)
       return
     }
+    if (input.agentCliId === 'gemini') {
+      let agent = geminiAgents.get(input.projectId)
+      if (!agent) {
+        const cli = (await options.discover()).find((candidate) => candidate.id === 'gemini' && candidate.integration === 'gemini-acp')
+        if (!cli) throw new Error('没有发现支持 ACP 的 Gemini CLI，请安装后重新扫描')
+        agent = createGeminiAgent({ executablePath: cli.executablePath, appVersion: options.appVersion })
+        geminiAgents.set(input.projectId, agent)
+      }
+      await agent.runTurn(input)
+      return
+    }
     throw new Error('当前工作区还没有接入所选 Agent CLI')
   }
 
   async function closeProject(projectId: string): Promise<void> {
     const claudeAgent = claudeAgents.get(projectId)
     claudeAgents.delete(projectId)
-    await Promise.all([claudeAgent?.closeProject(projectId), codexRuntime?.closeProject(projectId)])
+    const geminiAgent = geminiAgents.get(projectId)
+    geminiAgents.delete(projectId)
+    await Promise.all([
+      claudeAgent?.closeProject(projectId),
+      geminiAgent?.closeProject(projectId),
+      codexRuntime?.closeProject(projectId)
+    ])
   }
   async function closeAll(): Promise<void> {
     await Promise.all([
       codexRuntime?.closeAll(),
-      ...[...claudeAgents].map(([projectId, agent]) => agent.closeProject(projectId))
+      ...[...claudeAgents].map(([projectId, agent]) => agent.closeProject(projectId)),
+      ...[...geminiAgents].map(([projectId, agent]) => agent.closeProject(projectId))
     ])
     codexRuntime = null
     claudeAgents.clear()
+    geminiAgents.clear()
   }
 
   return { runTurn, closeProject, closeAll }

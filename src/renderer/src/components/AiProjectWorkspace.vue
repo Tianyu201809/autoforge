@@ -18,6 +18,7 @@ const currentProfile = computed(() => state.profiles.value.find((profile) => pro
 const activeAgentLabel = computed(() => {
   if (state.activeProject.value?.agentCliId === 'codex') return 'Codex CLI'
   if (state.activeProject.value?.agentCliId === 'claude') return 'Claude Code'
+  if (state.activeProject.value?.agentCliId === 'gemini') return 'Gemini CLI'
   return currentProfile.value?.name ?? '选择模型'
 })
 const availableLocalAgents = computed(() => state.localAgentClis.value.filter((agent) => agent.integration !== 'discovery-only'))
@@ -304,6 +305,7 @@ async function confirmRemoveProject(project: (typeof state.projects.value)[numbe
           <p v-else-if="state.projectDraft.runtime === 'agent-cli' && !availableLocalAgents.length" class="ai-project-warning"><CircleAlert :size="15" />没有发现已接入的 Agent CLI。请检查“设置 → 本机 Agent”并重新扫描。</p>
           <p v-else-if="selectedLocalAgent?.id === 'codex'" class="ai-project-warning"><CircleAlert :size="15" />Codex 会在项目的 workspace-write 沙箱中运行工具并编辑文件。Autoforge 不会自动检查、导入或运行脚本，素材附件暂不可用。</p>
           <p v-else-if="selectedLocalAgent?.id === 'claude'" class="ai-project-warning"><CircleAlert :size="15" />Claude Code 仅向模型开放文件工具并使用 acceptEdits 模式。CLI 用户级 hooks 仍按本机配置执行。Autoforge 不会自动检查、导入或运行脚本，素材附件暂不可用。</p>
+          <p v-else-if="selectedLocalAgent?.id === 'gemini'" class="ai-project-warning"><CircleAlert :size="15" />Gemini CLI 通过 ACP 访问项目文件，Autoforge 负责限制读写范围。终端能力未开放，素材附件暂不可用。</p>
           <div class="ai-create-actions">
             <button type="button" class="ai-button-secondary" @click="state.creating.value = false">取消</button>
             <button type="submit" class="ai-button-primary" :disabled="state.projectDraft.runtime === 'model' ? !state.profiles.value.some((profile) => profile.hasCredentials) : !availableLocalAgents.some((agent) => agent.id === state.projectDraft.agentCliId)">创建项目</button>

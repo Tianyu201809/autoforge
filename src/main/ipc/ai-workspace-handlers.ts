@@ -55,7 +55,7 @@ export function registerAiWorkspaceIpcHandlers(
       throw new Error('项目输入无效')
     }
     const profileId = typeof value.profileId === 'string' && value.profileId.trim() ? value.profileId.trim() : undefined
-    const supportedAgentIds: LocalAgentCliId[] = ['codex', 'claude']
+    const supportedAgentIds: LocalAgentCliId[] = ['codex', 'claude', 'gemini']
     const agentCliId = typeof value.agentCliId === 'string' && supportedAgentIds.includes(value.agentCliId as LocalAgentCliId)
       ? value.agentCliId as LocalAgentCliId
       : undefined

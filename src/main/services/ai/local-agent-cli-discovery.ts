@@ -151,6 +151,10 @@ export function createLocalAgentCliDiscovery(options: LocalAgentCliDiscoveryOpti
 
 function getIntegration(id: LocalAgentCliId, executablePath: string, platform: NodeJS.Platform): LocalAgentCli['integration'] {
   const extension = extname(executablePath).toLowerCase()
+  if (id === 'gemini') {
+    const supportedLauncher = platform !== 'win32' || ['.exe', '.cmd', '.bat', '.ps1', ''].includes(extension)
+    return supportedLauncher ? 'gemini-acp' : 'discovery-only'
+  }
   const nativeExecutable = platform !== 'win32' || extension === '.exe' || extension === ''
   if (!nativeExecutable) return 'discovery-only'
   if (id === 'codex') return 'codex-app-server'

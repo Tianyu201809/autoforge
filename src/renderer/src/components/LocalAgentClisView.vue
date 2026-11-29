@@ -23,6 +23,7 @@ async function discover(): Promise<void> {
 function integrationDescription(integration: LocalAgentCli['integration']): string {
   if (integration === 'codex-app-server') return '已接入 Codex App Server 会话协议。'
   if (integration === 'claude-stream-json') return '已接入 Claude Code stream-json 会话协议。'
+  if (integration === 'gemini-acp') return '已接入 Gemini CLI ACP 会话协议。'
   return '已发现 CLI。会话协议适配尚未接入。'
 }
 

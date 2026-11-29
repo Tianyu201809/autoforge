@@ -2,12 +2,18 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 
 test('renders Markdown and keeps hostile output inert in a real browser DOM', async () => {
   const bundled = await build({ entryPoints: ['src/renderer/src/lib/ai-markdown.ts'], bundle: true, write: false, format: 'iife', globalName: 'aiMarkdown' })
-  const local = 'C:/personal/autoforge/resources/browsers/chromium-1228/chrome-win64/chrome.exe'
-  const browser = await chromium.launch({ headless: true, ...(existsSync(local) ? { executablePath: local } : {}) })
+  const browsersPath = resolve('resources/browsers')
+  const local = existsSync(browsersPath)
+    ? readdirSync(browsersPath, { withFileTypes: true }).find((entry) => entry.isDirectory() && entry.name.startsWith('chromium-'))
+    : undefined
+  const localExecutable = local ? join(browsersPath, local.name, 'chrome-win64', 'chrome.exe') : null
+  const executablePath = localExecutable && existsSync(localExecutable) ? localExecutable : undefined
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) })
   try {
     const page = await browser.newPage()
     await page.addScriptTag({ content: bundled.outputFiles[0].text })

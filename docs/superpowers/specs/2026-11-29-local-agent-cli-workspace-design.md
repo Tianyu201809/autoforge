@@ -1,7 +1,7 @@
 # 本机 Agent CLI 工作区设计
 
 **日期**：2026-11-29  
-**状态**：本机 Codex 已接入，Claude Code 驱动已实现并待真实 CLI 验证
+**状态**：Codex、Claude Code 和 Gemini CLI 驱动已实现；Claude Code 与 Gemini CLI 待真实 CLI 验证
 **范围**：Autoforge AI 项目工作区的 Agent 执行层
 
 ## 意图
@@ -85,6 +85,8 @@ Agent CLI 自己管理的登录凭据留在 CLI 的用户级认证存储中。Au
 - Claude 会话固定使用 `acceptEdits` 权限模式，仅向模型开放 Read、Write、Edit、Glob、Grep 工具，并要求严格 MCP 配置。项目级 settings 不加载，用户级 CLI hooks 仍按用户的 Claude 配置运行。
 - 发现器仅把本机原生 Claude CLI 识别为可接入版本。用户可在新项目中选 Claude Code，项目线程 ID 和工作区状态复用 migration 010。
 - 当前电脑没有安装 Claude Code，因此对真实 CLI 的端到端往返尚未验证。驱动通过官方协议结构的模拟进程测试，真实安装后的首次会话仍需测试。
+- Gemini CLI 通过官方 ACP SDK 和 `gemini --acp` 接入，支持会话创建/恢复、流式文本、工具活动、取消及 ACP 文件读写回调。文件写入继续经过项目工作区的哈希冲突检查，终端能力保持关闭。
+- 当前电脑没有安装 Gemini CLI，因此真实 CLI 往返尚未验证。ACP 驱动以模拟 JSON-RPC Agent 测试初始化、项目文件回调、流式更新、会话恢复和取消。
 
 ## 验收标准
 
