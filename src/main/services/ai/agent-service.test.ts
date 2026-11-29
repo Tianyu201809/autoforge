@@ -66,6 +66,7 @@ function createHarness(overrides: Partial<AgentServiceOptions> = {}) {
         localInputs.push(input)
         input.onThreadId('codex-thread-1')
         input.onDelta('Local Agent response')
+        return 'Local Agent response'
       },
       closeProject: async () => undefined,
       closeAll: async () => undefined
@@ -84,7 +85,7 @@ test('creates local Agent projects and persists their conversation threads', asy
   const project = await service.createProject({ rootPath: root, name: 'Demo', language: 'javascript', agentCliId: 'codex' })
   const events: Array<{ type: string; [key: string]: unknown }> = []
 
-  const turn = await service.startTurn(project.id, 'Create a script', (event) => events.push(event))
+  const turn = await service.startTurn(project.id, 'Create a script', (event) => events.push(event), { userTurnId: 'user-turn-stable' })
 
   assert.equal(localInputs.length, 1)
   assert.equal(localInputs[0].message, 'Create a script')
@@ -92,6 +93,7 @@ test('creates local Agent projects and persists their conversation threads', asy
   assert.equal(serviceOptions.repository.getProject(project.id)?.agentThreadId, 'codex-thread-1')
   assert.equal(turn.content, 'Local Agent response')
   assert.deepEqual(turns.get(project.id)?.map((item) => item.content), ['Create a script', 'Local Agent response'])
+  assert.equal(turns.get(project.id)?.[0]?.id, 'user-turn-stable')
   assert.equal(events.some((event) => event.type === 'assistant_delta'), true)
 })
 

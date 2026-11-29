@@ -117,9 +117,10 @@ function requireTurnOptions(value: unknown): AiTurnOptions {
   if (value === undefined) return {}
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('消息参数无效')
   const options = value as Record<string, unknown>
-  if (Object.keys(options).some(key => !['attachmentIds', 'retryUserTurnId'].includes(key))) throw new Error('消息参数无效')
+  if (Object.keys(options).some(key => !['attachmentIds', 'retryUserTurnId', 'userTurnId'].includes(key))) throw new Error('消息参数无效')
   if (options.attachmentIds !== undefined && (!Array.isArray(options.attachmentIds) || options.attachmentIds.length > 8)) throw new Error('附件数量无效')
   const attachmentIds = (options.attachmentIds as unknown[] | undefined)?.map(requireAttachmentId)
   const retryUserTurnId = options.retryUserTurnId === undefined ? undefined : requireAttachmentId(options.retryUserTurnId)
-  return { attachmentIds, retryUserTurnId }
+  const userTurnId = options.userTurnId === undefined ? undefined : requireAttachmentId(options.userTurnId)
+  return { attachmentIds, retryUserTurnId, userTurnId }
 }

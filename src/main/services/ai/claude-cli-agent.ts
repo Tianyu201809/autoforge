@@ -88,6 +88,7 @@ export function createClaudeCliSession(options: ClaudeCliSessionOptions) {
   let stderr = ''
   let latestSessionId: string | undefined
   let finalResult: string | undefined
+  let lastAssistantText = ''
   let resultError: Error | undefined
   let closed = false
   let resultReceived = false
@@ -110,8 +111,12 @@ export function createClaudeCliSession(options: ClaudeCliSessionOptions) {
     }
     if (message.type === 'assistant') {
       const blocks = Array.isArray(message.message?.content) ? message.message.content as Array<Record<string, unknown>> : []
+      const text = blocks.flatMap(block => block.type === 'text' && typeof block.text === 'string' ? [block.text] : []).join('\n\n')
+      if (text) {
+        options.onDelta?.((lastAssistantText ? '\n\n' : '') + text)
+        lastAssistantText = text
+      }
       for (const block of blocks) {
-        if (block.type === 'text' && typeof block.text === 'string') options.onDelta?.(block.text)
         if (block.type === 'tool_use' && typeof block.name === 'string') {
           options.onActivity?.(block.name)
           const changedPath = toolFilePath(block.name, block.input, options.cwd)
@@ -265,7 +270,7 @@ export interface ClaudeCliAgentOptions {
 export function createClaudeCliAgent(options: ClaudeCliAgentOptions) {
   const activeTurns = new Map<string, { controller: AbortController; completion: Promise<void> }>()
 
-  async function runTurn(input: LocalAgentTurnInput): Promise<void> {
+  async function runTurn(input: LocalAgentTurnInput): Promise<void | string> {
     const controller = new AbortController()
     const forwardAbort = () => controller.abort()
     input.signal.addEventListener('abort', forwardAbort, { once: true })
@@ -288,6 +293,7 @@ export function createClaudeCliAgent(options: ClaudeCliAgentOptions) {
       })
       const sessionId = await session.run(input.message, controller.signal)
       if (sessionId) input.onThreadId(sessionId)
+      return session.finalResult || undefined
     } finally {
       input.signal.removeEventListener('abort', forwardAbort)
       activeTurns.delete(input.projectId)

@@ -241,9 +241,9 @@ export function createAgentService(options: AgentServiceOptions) {
     const project = options.repository.getProject(projectId)
     if (!project) throw new Error('AI 项目不存在')
     if (!project.agentCliId) throw new Error('请为此旧项目选择本机 Agent CLI 后继续')
-    const history = options.repository.listTurns(projectId)
     let retry: AiProjectTurn | undefined
     if (turnOptions.retryUserTurnId) {
+      const history = options.repository.listTurns(projectId)
       const index = history.findIndex(turn => turn.id === turnOptions.retryUserTurnId && turn.role === 'user')
       retry = history[index]
       if (!retry || history.slice(index + 1).some(turn => turn.role === 'user') || !['error', 'cancelled'].includes(history.at(-1)?.status ?? '')) throw new Error('只能重试最近失败的消息')
@@ -259,7 +259,7 @@ export function createAgentService(options: AgentServiceOptions) {
     if (attachments.reduce((sum, a) => sum + a.size, 0) > ATTACHMENT_LIMITS.totalBytes) throw new Error('附件总大小超过 20 MB')
     if (attachments.length) throw new Error('本机 Agent CLI 暂不支持素材附件')
     if (!retry) options.repository.appendTurn(projectId, {
-      id: idFactory(), role: 'user', content: message, attachments: attachments.length ? attachments : undefined, status: 'complete', createdAt: now()
+      id: turnOptions.userTurnId ?? idFactory(), role: 'user', content: message, attachments: attachments.length ? attachments : undefined, status: 'complete', createdAt: now()
     })
     const assistantTurn = options.repository.appendTurn(projectId, {
       id: idFactory(), role: 'assistant', content: '', status: 'running', createdAt: now()
@@ -277,7 +277,7 @@ export function createAgentService(options: AgentServiceOptions) {
         importedScriptId: options.repository.getProject(projectId)?.importedScriptId
       })
       const result = finished ?? { ...assistantTurn, content: accumulatedText, status, checks: allChecks }
-      safeEmit(onEvent, { type: 'turn_finished', projectId, turnId: assistantTurn.id, status })
+      safeEmit(onEvent, { type: 'turn_finished', projectId, turnId: assistantTurn.id, status, turn: result })
       return result
     }
 
@@ -294,7 +294,7 @@ export function createAgentService(options: AgentServiceOptions) {
             changes: { applied: changedPaths, conflicts: [], rollbackFailed: [] }
           })
         }
-      await options.localAgents.runTurn({
+      const finalText = await options.localAgents.runTurn({
           projectId,
           agentCliId: project.agentCliId,
           rootPath: project.rootPath,
@@ -336,6 +336,7 @@ export function createAgentService(options: AgentServiceOptions) {
             }
           } : {})
       })
+      if (typeof finalText === 'string' && finalText) accumulatedText = finalText.slice(0, MAX_ASSISTANT_TEXT_CHARS)
       setStatus(projectId, 'ready')
       return finishTurn('complete')
     } catch (error) {
@@ -397,7 +398,7 @@ export function createAgentService(options: AgentServiceOptions) {
     }
     const patch = { status, content, checks, importedScriptId }
     const result = options.repository.updateTurn(projectId, turn.id, patch) ?? { ...turn, ...patch }
-    safeEmit(onEvent, { type: 'turn_finished', projectId, turnId: turn.id, status })
+    safeEmit(onEvent, { type: 'turn_finished', projectId, turnId: turn.id, status, turn: result })
     return result
   }
 

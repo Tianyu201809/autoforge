@@ -22,7 +22,7 @@ interface PendingRequest {
 }
 
 interface PendingTurn {
-  resolve: (message: JsonRpcMessage) => void
+  notify: (event: CodexAppServerNotification) => void
   reject: (error: Error) => void
 }
 
@@ -90,10 +90,8 @@ export function createCodexAppServerSession(options: CodexAppServerSessionOption
     for (const listener of notificationListeners) {
       try { listener(notification) } catch { /* listeners do not own the CLI process */ }
     }
-    if (message.method === 'turn/completed') {
-      const threadId = notification.params.threadId
-      if (typeof threadId === 'string') completedTurns.get(threadId)?.resolve(message)
-    }
+    const threadId = notification.params.threadId
+    if (typeof threadId === 'string') completedTurns.get(threadId)?.notify(notification)
   }
 
   function receiveMessage(message: JsonRpcMessage): void {
@@ -198,11 +196,23 @@ export function createCodexAppServerSession(options: CodexAppServerSessionOption
     return resolvedThreadId
   }
 
-  async function runTurn(threadId: string, message: string, signal: AbortSignal): Promise<void> {
-    const completed = new Promise<JsonRpcMessage>((resolveCompleted, rejectCompleted) => {
-      completedTurns.set(threadId, { resolve: resolveCompleted, reject: rejectCompleted })
-    })
+  async function runTurn(threadId: string, message: string, signal: AbortSignal, onEvent?: (event: CodexAppServerNotification) => void): Promise<void> {
     let activeTurnId: string | undefined
+    const earlyEvents: CodexAppServerNotification[] = []
+    const completed = new Promise<CodexAppServerNotification>((resolve, reject) => {
+      completedTurns.set(threadId, { reject, notify(event) {
+        if (!activeTurnId) {
+          earlyEvents.push(event)
+          return
+        }
+        const id = event.params.turnId ?? (event.params.turn as { id?: string } | undefined)?.id
+        if (id !== activeTurnId) return
+        onEvent?.(event)
+        if (event.method === 'turn/completed') resolve(event)
+      } })
+    })
+    // The process can exit while turn/start is still pending.
+    void completed.catch(() => undefined)
     let abortRequest: Promise<void> | undefined
     let resolveAborted: (() => void) | undefined
     const aborted = new Promise<void>((resolveAbortedTurn) => { resolveAborted = resolveAbortedTurn })
@@ -221,6 +231,8 @@ export function createCodexAppServerSession(options: CodexAppServerSessionOption
       })
       activeTurnId = started.turn?.id
       if (!activeTurnId) throw new Error('Codex App Server 未返回有效轮次 ID')
+      for (const event of earlyEvents) completedTurns.get(threadId)?.notify(event)
+      earlyEvents.length = 0
       if (signal.aborted) abort()
       const result = await Promise.race([
         completed,
@@ -311,7 +323,7 @@ export function createCodexAppServerFactory(options: CodexAppServerFactoryOption
   const createSession = options.createSession ?? createCodexAppServerSession
   const sessions = new Map<string, { session: ReturnType<typeof createCodexAppServerSession>; threadId: string }>()
 
-  async function runTurn(input: LocalAgentTurnInput): Promise<void> {
+  async function runTurn(input: LocalAgentTurnInput): Promise<string> {
     let active = sessions.get(input.projectId)
     if (!active) {
       const session = createSession({ executablePath: options.executablePath, cwd: input.rootPath, version: options.appVersion })
@@ -319,18 +331,6 @@ export function createCodexAppServerFactory(options: CodexAppServerFactoryOption
         await session.initialize()
         const threadId = await session.startOrResumeThread(input.threadId, input.developerInstructions)
         input.onThreadId(threadId)
-        session.onNotification(({ method, params }) => {
-          if (params.threadId !== threadId) return
-          if (method === 'item/agentMessage/delta' && typeof params.delta === 'string') input.onDelta(params.delta)
-          if (method === 'item/started') {
-            const item = params.item as { type?: string } | undefined
-            if (item?.type) input.onActivity(item.type)
-          }
-          if (method === 'turn/diff/updated' && typeof params.diff === 'string') {
-            const paths = Array.from(params.diff.matchAll(/^(?:\+\+\+ b\/|--- a\/)(.+)$/gm), (match) => match[1])
-            if (paths.length) input.onFileChanges(paths)
-          }
-        })
         active = { session, threadId }
         sessions.set(input.projectId, active)
       } catch (error) {
@@ -344,7 +344,35 @@ export function createCodexAppServerFactory(options: CodexAppServerFactoryOption
       throw new Error('Codex 项目线程与当前会话不一致，请重试消息')
     }
     try {
-      await active.session.runTurn(active.threadId, input.message, input.signal)
+      const messages = new Map<string, string>()
+      type Item = { id: string; type: string; text?: string }
+      function recordText(id: string, text: string): void {
+        const previous = messages.get(id) ?? ''
+        if (previous === text) return
+        const separator = !messages.has(id) && messages.size ? '\n\n' : ''
+        messages.set(id, text)
+        if (text.startsWith(previous)) input.onDelta(separator + text.slice(previous.length))
+      }
+      function recordCompletedItem(item?: Item): void {
+        if (item?.type === 'agentMessage' && typeof item.text === 'string' && item.text) recordText(item.id, item.text)
+      }
+      await active.session.runTurn(active.threadId, input.message, input.signal, ({ method, params }) => {
+        const item = params.item as Item | undefined
+        if (method === 'item/agentMessage/delta' && typeof params.delta === 'string' && typeof params.itemId === 'string') {
+          recordText(params.itemId, (messages.get(params.itemId) ?? '') + params.delta)
+        } else if (method === 'item/completed') {
+          recordCompletedItem(item)
+        } else if (method === 'turn/completed') {
+          const turn = params.turn as { items?: Item[] }
+          turn.items?.forEach(recordCompletedItem)
+        } else if (method === 'item/started' && item?.type) {
+          input.onActivity(item.type)
+        } else if (method === 'turn/diff/updated' && typeof params.diff === 'string') {
+          const paths = Array.from(params.diff.matchAll(/^(?:\+\+\+ b\/|--- a\/)(.+)$/gm), (match) => match[1])
+          if (paths.length) input.onFileChanges(paths)
+        }
+      })
+      return Array.from(messages.values()).join('\n\n')
     } catch (error) {
       await active.session.close()
       sessions.delete(input.projectId)
@@ -366,7 +394,7 @@ export function createCodexAppServerFactory(options: CodexAppServerFactoryOption
 }
 
 export interface LocalAgentRuntime {
-  runTurn(input: LocalAgentTurnInput): Promise<void>
+  runTurn(input: LocalAgentTurnInput): Promise<void | string>
   closeProject(projectId: string): Promise<void>
   closeAll(): Promise<void>
 }
@@ -393,10 +421,9 @@ export function createLocalAgentRuntime(options: {
     return codexRuntime
   }
 
-  async function runTurn(input: LocalAgentTurnInput): Promise<void> {
+  async function runTurn(input: LocalAgentTurnInput): Promise<void | string> {
     if (input.agentCliId === 'codex') {
-      await (await getCodexRuntime()).runTurn(input)
-      return
+      return (await getCodexRuntime()).runTurn(input)
     }
     if (input.agentCliId === 'claude') {
       let agent = claudeAgents.get(input.projectId)

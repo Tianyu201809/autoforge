@@ -38,7 +38,7 @@ test('page navigation preserves a running chat and analysis until completion or 
           finish=null;resolve({...turn})
         }})
       }
-      window.testAgent={complete:()=>finish?.('complete'),delta:text=>{for(const cb of listeners)cb({type:'assistant_delta',projectId:'p',turnId:'answer-'+started,text})},calls:()=>started}
+      window.testAgent={complete:()=>finish?.('complete'),stop:()=>finish?.('cancelled'),delta:text=>{for(const cb of listeners)cb({type:'assistant_delta',projectId:'p',turnId:'answer-'+started,text})},calls:()=>started}
       window.autoforge={ai:{listProjects:async()=>[project],getProject:async()=>project,listProjectTurns:async()=>structuredClone(turns),discoverLocalAgentClis:async()=>[{id:'codex',name:'Codex',command:'codex',executablePath:'C:/tools/codex.exe',version:'codex',integration:'codex-app-server'}],onAgentEvent:cb=>{listeners.add(cb);return()=>listeners.delete(cb)},startTurn:run,importProject:run,cancelTurn:async()=>{finish?.('cancelled');return true}}}
     })
     await page.goto(server.resolvedUrls.local[0]+'navigation-test')
@@ -51,6 +51,7 @@ test('page navigation preserves a running chat and analysis until completion or 
     await page.locator('#back').click()
     assert.equal(await input.isDisabled(),true,'returning must retain busy state')
     assert.equal(await page.getByRole('button',{name:'停止生成',exact:true}).count(),1)
+    await page.waitForFunction(()=>document.querySelector('.ai-conversation')?.textContent?.includes('Still working'))
     assert.match(await page.locator('.ai-markdown').last().textContent(),/Still working/)
     await page.evaluate(()=>window.testAgent.complete())
     await input.waitFor()
@@ -60,6 +61,7 @@ test('page navigation preserves a running chat and analysis until completion or 
     await page.locator('#away').click()
     await page.locator('#back').click()
     assert.equal(await input.isDisabled(),true,'analysis must remain busy across navigation')
+    assert.equal(await page.getByRole('button',{name:'停止生成',exact:true}).innerText(),'停止生成')
     await page.getByRole('button',{name:'停止生成',exact:true}).click()
     await page.waitForFunction(()=>!document.querySelector('textarea').disabled)
     assert.match(await page.locator('.ai-conversation').textContent(),/已停止/)
@@ -71,6 +73,14 @@ test('page navigation preserves a running chat and analysis until completion or 
     await page.waitForFunction(()=>!document.querySelector('textarea').disabled)
     assert.match(await page.locator('.ai-conversation').textContent(),/Completed 3/)
     assert.equal(await page.evaluate(()=>window.testAgent.calls()),3)
+    await input.fill('Stop this response')
+    await page.getByRole('button',{name:'发送消息',exact:true}).click()
+    await page.getByRole('button',{name:'停止生成',exact:true}).waitFor()
+    assert.equal(await page.getByRole('button',{name:'停止生成',exact:true}).innerText(),'停止生成')
+    await page.getByRole('button',{name:'停止生成',exact:true}).click()
+    await page.waitForFunction(()=>!document.querySelector('textarea').disabled)
+    assert.match(await page.locator('.ai-conversation').textContent(),/已停止/)
+    assert.equal(await page.evaluate(()=>window.testAgent.calls()),4)
     assert.equal(await page.locator('[role="alert"]').count(),0)
   }finally{await browser.close();await server.close()}
 })

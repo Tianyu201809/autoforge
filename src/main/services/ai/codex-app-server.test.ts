@@ -36,16 +36,17 @@ function notification(process: FakeProcess, method: string, params: Record<strin
 
 test('initializes, starts a workspace thread, streams a turn, and interrupts by turn ID', async () => {
   const requests: Record<string, unknown>[] = []
+  let turnNumber = 0
   let activeTurnId = ''
   const child = createFakeProcess((message, process) => {
     requests.push(message)
     if (message.method === 'initialize') response(process, message.id, { userAgent: 'Codex App Server/test' })
     if (message.method === 'thread/start') response(process, message.id, { thread: { id: 'thread-1' } })
     if (message.method === 'turn/start') {
-      activeTurnId = 'turn-1'
+      activeTurnId = `turn-${++turnNumber}`
       response(process, message.id, { turn: { id: activeTurnId } })
-      notification(process, 'item/agentMessage/delta', { threadId: 'thread-1', turnId: activeTurnId, delta: 'Hello' })
-      notification(process, 'turn/completed', { threadId: 'thread-1', turn: { status: 'completed' } })
+      notification(process, 'item/agentMessage/delta', { threadId: 'thread-1', turnId: activeTurnId, itemId: `item-${turnNumber}`, delta: message.params && (message.params as { input?: Array<{ text: string }> }).input?.[0]?.text === 'Say hello' ? 'Hello' : 'Second reply' })
+      notification(process, 'turn/completed', { threadId: 'thread-1', turn: { id: activeTurnId, status: 'completed' } })
     }
     if (message.method === 'turn/interrupt') response(process, message.id, {})
   })
@@ -60,17 +61,15 @@ test('initializes, starts a workspace thread, streams a turn, and interrupts by 
       return child
     }) as never
   })
-  const deltas: string[] = []
+  const events: Array<{ method: string; params: Record<string, unknown> }> = []
 
   await session.initialize()
   const threadId = await session.startOrResumeThread(undefined, 'Autoforge project instructions')
-  session.onNotification(({ method, params }) => {
-    if (method === 'item/agentMessage/delta' && typeof params.delta === 'string') deltas.push(params.delta)
-  })
-  await session.runTurn(threadId, 'Say hello', new AbortController().signal)
+  await session.runTurn(threadId, 'Say hello', new AbortController().signal, event => events.push(event))
+  await session.runTurn(threadId, 'Say again', new AbortController().signal, event => events.push(event))
 
   assert.equal(threadId, 'thread-1')
-  assert.deepEqual(deltas, ['Hello'])
+  assert.deepEqual(events.filter(event => event.method === 'item/agentMessage/delta').map(event => event.params.delta), ['Hello', 'Second reply'])
   assert.equal((requests.find((request) => request.method === 'thread/start')?.params as Record<string, unknown>).sandbox, 'workspace-write')
   assert.equal(requests.some((request) => request.method === 'initialized'), true)
   const turnStart = requests.find((request) => request.method === 'turn/start')

@@ -106,7 +106,7 @@ export type AiAgentEvent =
   | { type: 'file_changes'; projectId: string; turnId: string; changes: ProjectChangeResult }
   | { type: 'check_result'; projectId: string; turnId: string; check: unknown }
   | { type: 'import_result'; projectId: string; turnId: string; ok: boolean; scriptId?: string; message: string }
-  | { type: 'turn_finished'; projectId: string; turnId: string; status: AiProjectTurnStatus }
+  | { type: 'turn_finished'; projectId: string; turnId: string; status: AiProjectTurnStatus; turn?: AiProjectTurn }
 export interface AiProjectAttachment {
   id: string
   name: string
@@ -123,6 +123,7 @@ export interface AiAttachmentPreview {
 }
 
 export interface AiTurnOptions {
+  userTurnId?: string
   attachmentIds?: string[]
   retryUserTurnId?: string
 }

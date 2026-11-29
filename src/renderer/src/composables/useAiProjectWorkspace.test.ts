@@ -20,6 +20,8 @@ function createHarness() {
   let importError = false
   let importDeferred = false
   let resolveImport: ((turn: AiProjectTurn) => void) | null = null
+  let startDeferred = false
+  let resolveStart: ((turn: AiProjectTurn) => void) | null = null
   const turn: AiProjectTurn = { id: 'turn-a', projectId: project.id, role: 'assistant', content: 'Done.', status: 'complete', checks: [], createdAt: 'now' }
   const api = {
     pickAttachments: async () => null,
@@ -57,7 +59,11 @@ function createHarness() {
       calls.push({ method: 'exportProjectTurns', value: id })
       return 'C:/exports/project.json'
     },
-    startTurn: async (id: string, message: string) => { calls.push({ method: 'startTurn', value: message }); return turn },
+    startTurn: async (id: string, message: string) => {
+      calls.push({ method: 'startTurn', value: message })
+      if (startDeferred) return new Promise<AiProjectTurn>((resolve) => { resolveStart = resolve })
+      return turn
+    },
     importProject: async (id: string) => {
       calls.push({ method: 'importProject', value: id })
       if (importError) throw new Error('import failed')
@@ -75,9 +81,11 @@ function createHarness() {
     setRemoveResult: (value: boolean) => { removeResult = value },
     setImportError: (value: boolean) => { importError = value },
     setImportDeferred: (value: boolean) => { importDeferred = value },
-    resolveImport: (value: AiProjectTurn) => resolveImport?.(value)
+    resolveImport: (value: AiProjectTurn) => resolveImport?.(value),
+    setStartDeferred: (value: boolean) => { startDeferred = value },
+    resolveStart: (value: AiProjectTurn) => resolveStart?.(value)
   }
-  return { api, calls, listeners, project, secondProject, turn, setRemoveResult: api.setRemoveResult, setImportError: api.setImportError, setImportDeferred: api.setImportDeferred, resolveImport: api.resolveImport }
+  return { api, calls, listeners, project, secondProject, turn, setRemoveResult: api.setRemoveResult, setImportError: api.setImportError, setImportDeferred: api.setImportDeferred, resolveImport: api.resolveImport, setStartDeferred: api.setStartDeferred, resolveStart: api.resolveStart }
 }
 
 test('creates a project from the selected folder and restores the saved project', async () => {
@@ -171,11 +179,108 @@ test('updates an active turn from events and cancels it from the workspace', asy
   await state.openProject('project-a')
   const sending = state.sendMessage('Build a script')
   harness.api.emit({ type: 'assistant_delta', projectId: 'project-a', turnId: 'turn-a', text: 'Working' })
+  harness.api.emit({ type: 'assistant_delta', projectId: 'project-a', turnId: 'stale-turn', text: ' stale' })
   assert.equal(state.streamingText.value, 'Working')
   await state.cancelTurn()
   await sending
   assert.equal(harness.calls.some((call) => call.method === 'cancelTurn'), true)
   assert.equal(state.importResult.value, null)
+  scope.stop()
+})
+
+test('uses the completed Agent reply when history still contains its running placeholder', async () => {
+  const harness = createHarness()
+  const earlierTurns: AiProjectTurn[] = [
+    { id: 'old-user', projectId: 'project-a', role: 'user', content: 'Earlier question', status: 'complete', createdAt: '1' },
+    { id: 'old-answer', projectId: 'project-a', role: 'assistant', content: 'Earlier reply', status: 'complete', createdAt: '2' }
+  ]
+  harness.api.listProjectTurns = (() => {
+    let reads = 0
+    return async () => {
+      reads += 1
+      return reads === 1 ? [...earlierTurns] : [
+        ...earlierTurns,
+        { id: 'new-user', projectId: 'project-a', role: 'user', content: 'New question', status: 'complete', createdAt: '3' },
+        { id: 'new-answer', projectId: 'project-a', role: 'assistant', content: '', status: 'running', createdAt: '4' }
+      ]
+    }
+  })()
+  harness.api.startTurn = async () => ({
+    id: 'new-answer', projectId: 'project-a', role: 'assistant', content: 'The Agent reply is here.', status: 'complete', createdAt: '4'
+  })
+  const scope = effectScope()
+  const state = scope.run(() => useAiProjectWorkspace(harness.api, () => 'optimistic-user'))!
+  await state.openProject('project-a')
+  assert.equal(state.turns.value.length, 2)
+  await state.sendMessage('New question')
+
+  assert.equal(state.turns.value.at(-1)?.content, 'The Agent reply is here.')
+  assert.equal(state.turns.value.at(-1)?.status, 'complete')
+  assert.equal(state.turns.value.filter((turn) => turn.role === 'user').length, 2)
+  assert.equal(state.turns.value.at(-2)?.role, 'user')
+  scope.stop()
+})
+
+test('keeps streamed Agent text when the completed turn is returned empty', async () => {
+  const harness = createHarness()
+  harness.api.startTurn = async (projectId) => {
+    harness.api.emit({ type: 'assistant_delta', projectId, turnId: 'streamed-answer', text: 'Visible streamed answer.' })
+    return { id: 'streamed-answer', projectId, role: 'assistant', content: '', status: 'complete', createdAt: 'now' }
+  }
+  const scope = effectScope()
+  const state = scope.run(() => useAiProjectWorkspace(harness.api))!
+  await state.openProject('project-a')
+  await state.sendMessage('Ask a question')
+
+  assert.equal(state.turns.value.at(-1)?.content, 'Visible streamed answer.')
+  assert.equal(state.turns.value.at(-1)?.role, 'assistant')
+  scope.stop()
+})
+
+test('keeps the Agent reply when refreshing conversation history fails', async () => {
+  const harness = createHarness()
+  let historyReads = 0
+  harness.api.listProjectTurns = async () => {
+    historyReads += 1
+    if (historyReads > 1) throw new Error('history refresh failed')
+    return []
+  }
+  harness.api.startTurn = async () => ({
+    id: 'answer-after-refresh-error', projectId: 'project-a', role: 'assistant',
+    content: 'The reply remains visible.', status: 'complete', createdAt: 'now'
+  })
+  const scope = effectScope()
+  const state = scope.run(() => useAiProjectWorkspace(harness.api))!
+  await state.openProject('project-a')
+  await state.sendMessage('Ask a question')
+
+  assert.equal(state.turns.value.at(-1)?.content, 'The reply remains visible.')
+  assert.equal(state.turns.value.at(-1)?.role, 'assistant')
+  assert.equal(state.error.value, '')
+  scope.stop()
+})
+
+test('keeps every completed exchange in order when saved-history reads are stale', async () => {
+  const harness = createHarness()
+  let turnNumber = 0
+  harness.api.startTurn = async (projectId, _message) => {
+    turnNumber += 1
+    const id = `answer-${turnNumber}`
+    harness.api.emit({ type: 'assistant_delta', projectId, turnId: id, text: `Reply ${turnNumber}` })
+    return { id, projectId, role: 'assistant', content: `Reply ${turnNumber}`, status: 'complete', createdAt: new Date(Date.now() + turnNumber).toISOString() }
+  }
+  const scope = effectScope()
+  const state = scope.run(() => useAiProjectWorkspace(harness.api, () => `user-${turnNumber + 1}`))!
+  await state.openProject('project-a')
+  await state.sendMessage('Question one')
+  await state.sendMessage('Question two')
+
+  assert.deepEqual(state.turns.value.map((turn) => [turn.role, turn.content]), [
+    ['user', 'Question one'],
+    ['assistant', 'Reply 1'],
+    ['user', 'Question two'],
+    ['assistant', 'Reply 2']
+  ])
   scope.stop()
 })
 
@@ -239,6 +344,32 @@ test('keeps an import result attached to its project when the user switches proj
   assert.equal(state.activeProject.value?.id, 'project-b')
   assert.equal(state.turns.value.some((turn) => turn.projectId === 'project-a'), false)
   assert.equal(state.importResult.value, null)
+  scope.stop()
+})
+
+test('restores the in-progress stream when returning to its project', async () => {
+  const harness = createHarness()
+  harness.setStartDeferred(true)
+  const scope = effectScope()
+  const state = scope.run(() => useAiProjectWorkspace(harness.api))!
+  await state.openProject('project-a')
+  const sending = state.sendMessage('Continue the work')
+  harness.api.emit({ type: 'assistant_delta', projectId: 'project-a', turnId: 'turn-live', text: 'First part' })
+
+  await state.openProject('project-b')
+  assert.equal(state.streamingText.value, '')
+  harness.api.emit({ type: 'assistant_delta', projectId: 'project-a', turnId: 'turn-live', text: ' and second part' })
+  await state.openProject('project-a')
+
+  assert.equal(state.streamingText.value, 'First part and second part')
+  assert.equal(state.activeProjectBusy.value, true)
+  harness.resolveStart({ ...harness.turn, id: 'turn-live', projectId: 'project-a', content: '' })
+  await sending
+  assert.equal(state.streamingText.value, '')
+  assert.deepEqual(state.turns.value.map((turn) => [turn.role, turn.content]), [
+    ['user', 'Continue the work'],
+    ['assistant', 'First part and second part']
+  ])
   scope.stop()
 })
 
@@ -309,11 +440,11 @@ test('keeps a failed local Agent turn terminal and retries the saved user', asyn
     startTurn: async (_id: string, _message: string, options: unknown) => { requests.push(options); harness.api.emit({type:'assistant_delta',projectId:'project-a',turnId:failed.id,text:'partial'}); return failed }
   }
   const scope = effectScope()
-  const state = scope.run(() => useAiProjectWorkspace(api))!
+  const state = scope.run(() => useAiProjectWorkspace(api, () => 'saved-user'))!
   await state.openProject('project-a')
   state.prompt.value = 'Create a script'
   await state.sendMessage()
-  assert.equal(requests[0], undefined)
+  assert.deepEqual(requests[0], { userTurnId: 'saved-user' })
   assert.equal(state.turns.value.at(-1)?.status, 'error')
   assert.equal(state.turns.value.at(-1)?.content, 'CLI unavailable')
   await state.retryMessage()

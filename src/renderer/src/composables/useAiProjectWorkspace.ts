@@ -34,19 +34,76 @@ export function useAiProjectWorkspace(
 ) {
   const projects = ref<AiProjectSummary[]>([])
   const activeProject = ref<AiProject | null>(null)
-  const turns = ref<AiProjectTurn[]>([])
+  const turnsByProject = reactive<Record<string, AiProjectTurn[]>>({})
+  const turns = computed({
+    get: () => turnsByProject[activeProject.value?.id ?? ''] ?? [],
+    set: (value: AiProjectTurn[]) => {
+      if (activeProject.value) turnsByProject[activeProject.value.id] = value
+    }
+  })
   const localAgentClis = ref<LocalAgentCli[]>([])
   const loading = ref(false)
   const busy = ref(false)
+  const runningProjectId = ref<string | null>(null)
+  const activeProjectBusy = computed(() => runningProjectId.value === activeProject.value?.id)
   const error = ref('')
   const prompt = ref('')
   const pendingByProject = reactive<Record<string, AiProjectAttachment[]>>({})
   const pendingAttachments = computed(() => pendingByProject[activeProject.value?.id ?? ''] ?? [])
   const attachmentPreviews = ref<Record<string, AiAttachmentPreview>>({})
   const attaching = ref(false)
-  let runningProjectId: string | null = null
   let selectionVersion = 0
   let disposed = false
+  const activeTurnId = ref<string | null>(null)
+  const streamingText = computed(() => {
+    const id = runningProjectId.value
+    const turnId = activeTurnId.value
+    return id && turnId ? projectTurns(id).find(turn => turn.id === turnId)?.content ?? '' : ''
+  })
+  let bufferedText = ''
+  let renderTimer: ReturnType<typeof setTimeout> | undefined
+
+  function projectTurns(id: string): AiProjectTurn[] {
+    return turnsByProject[id] ??= []
+  }
+
+  function updateProjectTurn(id: string, turn: AiProjectTurn): void {
+    const list = projectTurns(id)
+    const index = list.at(-1)?.id === turn.id ? list.length - 1 : list.findIndex(item => item.id === turn.id)
+    if (index < 0) list.push(turn)
+    else list[index] = turn
+  }
+
+  function restoreHistory(id: string, saved: AiProjectTurn[]): void {
+    const merged = [...saved]
+    const savedIndexes = new Map(merged.map((turn, index) => [turn.id, index]))
+    for (const current of projectTurns(id)) {
+      const index = savedIndexes.get(current.id)
+      if (index === undefined) {
+        savedIndexes.set(current.id, merged.length)
+        merged.push(current)
+        continue
+      }
+      const stored = merged[index]!
+      if (current.content.length > stored.content.length || (current.status !== 'running' && stored.status === 'running')) {
+        merged[index] = current
+      }
+    }
+    turnsByProject[id] = merged
+  }
+
+  function flushStream(): void {
+    clearTimeout(renderTimer)
+    renderTimer = undefined
+    const id = runningProjectId.value
+    const turnId = activeTurnId.value
+    if (id && turnId && bufferedText) {
+      const last = projectTurns(id).at(-1)
+      if (last?.id === turnId && last.status === 'running') last.content += bufferedText
+    }
+    bufferedText = ''
+  }
+
   const canRetry = computed(() => !turns.value.at(-1)?.checks?.length && ['error', 'cancelled'].includes(turns.value.at(-1)?.status ?? '') && turns.value.some(turn => turn.role === 'user'))
   async function previewAttachment(attachment: AiProjectAttachment): Promise<void> {
     const projectId = activeProject.value?.id
@@ -96,8 +153,6 @@ export function useAiProjectWorkspace(
       delete attachmentPreviews.value[attachment.id]
     } catch (cause) { error.value = cause instanceof Error ? cause.message : '移除素材失败' }
   }
-  const streamingText = ref('')
-  const activeTurnId = ref<string | null>(null)
   const fileChanges = ref<string[]>([])
   const checkResults = ref<CheckSummary[]>([])
   const importResult = ref<ImportSummary | null>(null)
@@ -106,12 +161,37 @@ export function useAiProjectWorkspace(
   const pendingFolder = ref<string | null>(null)
 
   function receiveEvent(event: AiAgentEvent): void {
-    if (event.projectId !== activeProject.value?.id) return
-    if (event.type === 'assistant_delta') {
-      if (event.turnId !== activeTurnId.value) activeTurnId.value = event.turnId
-      streamingText.value += event.text
+    const inRun = event.projectId === runningProjectId.value
+    const visible = event.projectId === activeProject.value?.id
+    if (!inRun && !visible) return
+    if (inRun && activeTurnId.value && activeTurnId.value !== event.turnId) return
+    if (event.type === 'turn_finished') {
+      if (inRun) flushStream()
+      const row = projectTurns(event.projectId).at(-1)
+      if (event.turn) updateProjectTurn(event.projectId, event.turn)
+      else if (row?.id === event.turnId) row.status = event.status
+      if (inRun) activeTurnId.value = event.turnId
       return
     }
+    if (event.type === 'assistant_delta') {
+      const list = projectTurns(event.projectId)
+      let row = list.at(-1)
+      if (row?.id !== event.turnId) {
+        if (!inRun || list.some(turn => turn.id === event.turnId)) return
+        row = { id: event.turnId, projectId: event.projectId, role: 'assistant', status: 'running', content: '', createdAt: new Date().toISOString() }
+        list.push(row)
+        row = list.at(-1)!
+      }
+      if (row.status !== 'running') return
+      if (!inRun || !row.content) row.content += event.text
+      else {
+        bufferedText += event.text
+        renderTimer ??= setTimeout(flushStream, 100)
+      }
+      if (inRun) activeTurnId.value = event.turnId
+      return
+    }
+    if (!visible) return
     if (event.type === 'file_changes') {
       const changedPaths = [
         ...event.changes.applied,
@@ -129,9 +209,10 @@ export function useAiProjectWorkspace(
   const unsubscribe = api.onAgentEvent(receiveEvent)
   onScopeDispose(() => {
     disposed = true
+    clearTimeout(renderTimer)
     unsubscribe()
     for (const [projectId, pending] of Object.entries(pendingByProject)) {
-      if (runningProjectId === projectId) continue
+      if (runningProjectId.value === projectId) continue
       for (const attachment of pending) void api.removeAttachment(projectId, attachment.id).catch(() => false)
     }
   })
@@ -153,6 +234,7 @@ export function useAiProjectWorkspace(
   }
 
   async function openProject(id: string): Promise<void> {
+    flushStream()
     const version = ++selectionVersion
     error.value = ''
     try {
@@ -161,21 +243,21 @@ export function useAiProjectWorkspace(
       if (!project) throw new Error('AI 项目不存在')
       activeProject.value = project
       onActiveProjectChange(project.id)
-      turns.value = savedTurns
+      restoreHistory(id, savedTurns)
+      activeTurnId.value = runningProjectId.value === id ? projectTurns(id).findLast(turn => turn.status === 'running' && turn.role === 'assistant')?.id ?? null : null
+      const projectTurns = turns.value
       prompt.value = ''
       attachmentPreviews.value = {}
       void (async () => {
-        const recent = [...savedTurns.flatMap(turn => turn.attachments ?? []), ...pendingAttachments.value].slice(-8)
+        const recent = [...projectTurns.flatMap(turn => turn.attachments ?? []), ...pendingAttachments.value].slice(-8)
         for (const attachment of recent) {
           if (disposed || activeProject.value?.id !== id) break
           await previewAttachment(attachment)
         }
       })()
-      streamingText.value = ''
-      activeTurnId.value = null
-      const changedTurn = [...savedTurns].reverse().find((turn) => turn.changes?.length)
+      const changedTurn = [...projectTurns].reverse().find((turn) => turn.changes?.length)
       fileChanges.value = changedTurn?.changes?.filter((change): change is string => typeof change === 'string') ?? []
-      const checkedTurn = [...savedTurns].reverse().find((turn) => turn.checks?.length)
+      const checkedTurn = [...projectTurns].reverse().find((turn) => turn.checks?.length)
       checkResults.value = checkedTurn?.checks as CheckSummary[] ?? []
       importResult.value = project.importedScriptId
         ? { ok: true, scriptId: project.importedScriptId, message: '已关联 Autoforge 脚本' }
@@ -217,8 +299,8 @@ export function useAiProjectWorkspace(
       projectDraft.name = ''
       projectDraft.agentCliId = ''
       creating.value = false
+      turnsByProject[project.id] ??= []
       await loadProjects()
-      turns.value = []
       fileChanges.value = []
       checkResults.value = []
       importResult.value = null
@@ -291,11 +373,11 @@ export function useAiProjectWorkspace(
       }
       error.value = ''
       delete pendingByProject[id]
+      delete turnsByProject[id]
       await loadProjects()
       if (activeProject.value?.id === id) {
         activeProject.value = null
         onActiveProjectChange(null)
-        turns.value = []
       }
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : '无法移除 AI 项目'
@@ -308,40 +390,50 @@ export function useAiProjectWorkspace(
     if (!project || (!message.trim() && !attachments.length) || busy.value || attaching.value) return
     error.value = ''
     busy.value = true
-    runningProjectId = project.id
-    streamingText.value = ''
+    runningProjectId.value = project.id
     activeTurnId.value = null
     fileChanges.value = []
     checkResults.value = []
     importResult.value = null
-    const optimisticId = createId()
-    if (!retryUser) turns.value.push({ id: optimisticId, projectId: project.id, role: 'user', content: message, attachments, status: 'complete', createdAt: new Date().toISOString() })
+    const userId = retryUser?.id ?? createId()
+    if (!retryUser) updateProjectTurn(project.id, {
+      id: userId, projectId: project.id, role: 'user', content: message, attachments,
+      status: 'complete', createdAt: new Date().toISOString()
+    })
+    prompt.value = ''
     try {
-      const options = retryUser ? { retryUserTurnId: retryUser.id } : attachments.length ? { attachmentIds: attachments.map(a => a.id) } : undefined
-      const result = await api.startTurn(project.id, message, options)
-      if (!retryUser) pendingByProject[project.id] = []
-      if (activeProject.value?.id !== project.id || disposed) return
-      prompt.value = ''
-      const saved = await api.listProjectTurns(project.id)
-      if (activeProject.value?.id !== project.id || disposed) return
-      if (saved.length) turns.value = saved
-      else turns.value.push(result)
-      if (result.status === 'error') error.value = '本机 Agent 任务失败。请检查 CLI 登录状态和项目权限后重试。'
-      if (result.checks) checkResults.value = result.checks as CheckSummary[]
-      if (result.importedScriptId) importResult.value = { ok: true, scriptId: result.importedScriptId, message: '脚本已导入 Autoforge' }
-    } catch (cause) {
-      if (activeProject.value?.id !== project.id || disposed) return
-      error.value = cause instanceof Error ? cause.message : 'Agent 任务失败'
-      turns.value = turns.value.filter(turn => turn.id !== optimisticId)
-      const saved = await api.listProjectTurns(project.id).catch(() => [])
-      if (activeProject.value?.id === project.id && saved.length) turns.value = saved
-    } finally {
-      runningProjectId = null
-      busy.value = false
-      if (activeProject.value?.id === project.id) {
-        streamingText.value = ''
-        activeTurnId.value = null
+      const options = retryUser ? { retryUserTurnId: userId } : {
+        userTurnId: userId, ...(attachments.length ? { attachmentIds: attachments.map(a => a.id) } : {})
       }
+      const result = await api.startTurn(project.id, message, options)
+      flushStream()
+      if (!retryUser) pendingByProject[project.id] = []
+      const live = projectTurns(project.id).at(-1)
+      const completedTurn = !result.content && live?.id === result.id ? { ...result, content: live.content } : result
+      updateProjectTurn(project.id, completedTurn)
+      if (activeProject.value?.id === project.id) {
+        if (completedTurn.status === 'error') error.value = '本机 Agent 任务失败。请检查 CLI 登录状态和项目权限后重试。'
+        if (completedTurn.checks) checkResults.value = completedTurn.checks as CheckSummary[]
+        if (completedTurn.importedScriptId) importResult.value = { ok: true, scriptId: completedTurn.importedScriptId, message: '脚本已导入 Autoforge' }
+      }
+    } catch (cause) {
+      flushStream()
+      const saved = await api.listProjectTurns(project.id).catch(() => [])
+      restoreHistory(project.id, saved)
+      const list = projectTurns(project.id)
+      const partial = list.at(-1)
+      if (partial?.id === activeTurnId.value && partial?.status === 'running') partial.status = 'error'
+      const accepted = saved.some(turn => turn.id === userId) || !!activeTurnId.value
+      if (!retryUser && !accepted) turnsByProject[project.id] = list.filter(turn => turn.id !== userId)
+      if (activeProject.value?.id === project.id && !disposed) {
+        error.value = cause instanceof Error ? cause.message : 'Agent 任务失败'
+        if (!retryUser && !accepted && !prompt.value) prompt.value = message
+      }
+    } finally {
+      flushStream()
+      runningProjectId.value = null
+      busy.value = false
+      activeTurnId.value = null
     }
   }
 
@@ -352,9 +444,9 @@ export function useAiProjectWorkspace(
   }
 
   async function cancelTurn(): Promise<void> {
-    if (!runningProjectId || !busy.value) return
+    if (!runningProjectId.value || !busy.value) return
     try {
-      await api.cancelTurn(runningProjectId)
+      await api.cancelTurn(runningProjectId.value)
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : '无法取消 Agent 任务'
     }
@@ -364,33 +456,30 @@ export function useAiProjectWorkspace(
     const projectId = activeProject.value?.id
     if (!projectId || busy.value) return
     busy.value = true
-    runningProjectId = projectId
+    runningProjectId.value = projectId
     error.value = ''
-    streamingText.value = ''
     activeTurnId.value = null
     fileChanges.value = []
     checkResults.value = []
     importResult.value = null
     try {
       const result = await api.importProject(projectId)
-      if (activeProject.value?.id !== projectId) return
-      turns.value.push(result)
-      if (result.checks?.length) checkResults.value = result.checks as CheckSummary[]
-      if (result.importedScriptId) importResult.value = { ok: true, scriptId: result.importedScriptId, message: '脚本已导入 Autoforge' }
+      updateProjectTurn(projectId, result)
+      if (activeProject.value?.id === projectId) {
+        if (result.checks?.length) checkResults.value = result.checks as CheckSummary[]
+        if (result.importedScriptId) importResult.value = { ok: true, scriptId: result.importedScriptId, message: '脚本已导入 Autoforge' }
+      }
     } catch (cause) {
       if (activeProject.value?.id === projectId) error.value = cause instanceof Error ? cause.message : '项目构建与导入失败'
     } finally {
-      runningProjectId = null
+      runningProjectId.value = null
       busy.value = false
-      if (activeProject.value?.id === projectId) {
-        streamingText.value = ''
-        activeTurnId.value = null
-      }
+      activeTurnId.value = null
     }
   }
 
   return {
-    projects, activeProject, turns, localAgentClis, loading, busy, error,
+    projects, activeProject, turns, localAgentClis, loading, busy, activeProjectBusy, error,
     prompt, streamingText, activeTurnId, fileChanges, checkResults, importResult, creating, projectDraft, pendingFolder,
     load, openProject, chooseProjectFolder, createProject, renameProject, setProjectPinned, setProjectAgent, exportProjectTurns,
     pendingAttachments, attachmentPreviews, attaching, addAttachments, removeAttachment, previewAttachment, canRetry, retryMessage,
