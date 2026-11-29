@@ -7,6 +7,7 @@ import { MIGRATION_001 } from '../migrations/001-initial'
 import { MIGRATION_007 } from '../migrations/007-ai-workspace'
 import { MIGRATION_008 } from '../migrations/008-ai-project-pinned'
 import { MIGRATION_009 } from '../migrations/009-ai-turn-attachments'
+import { MIGRATION_010 } from '../migrations/010-ai-project-local-agent'
 import { openSqliteDatabase } from '../sqlite-adapter'
 import { AiWorkspaceRepository } from './ai-workspace-repository'
 import { createAgentService } from '../../services/ai/agent-service'
@@ -22,6 +23,7 @@ async function setup(t: { after(callback: () => void): void }) {
   db.exec(MIGRATION_007)
   db.exec(MIGRATION_008)
   db.exec(MIGRATION_009)
+  db.exec(MIGRATION_010)
   const repository = new AiWorkspaceRepository(db)
   t.after(() => {
     db.close()
@@ -41,6 +43,19 @@ test('persists project metadata and conversation turns', async (t) => {
 
   assert.deepEqual(repository.getProject('project-1'), project)
   assert.equal(repository.listTurns('project-1')[0].content, 'Create a scraper')
+})
+
+test('persists local Agent selection and its resumable thread ID', async (t) => {
+  const { repository, projectRoot } = await setup(t)
+  const project = repository.createProject({
+    id: 'codex-project', name: 'Codex', rootPath: projectRoot, language: 'javascript', agentCliId: 'codex'
+  })
+  assert.equal(project.profileId, undefined)
+  assert.equal(project.agentCliId, 'codex')
+
+  const updated = repository.updateProject(project.id, { agentThreadId: 'thread-123' })
+  assert.equal(updated?.agentThreadId, 'thread-123')
+  assert.equal(repository.listProjectSummaries()[0]?.agentCliId, 'codex')
 })
 
 test('persists pin state and sorts pinned projects before recent projects', async (t) => {

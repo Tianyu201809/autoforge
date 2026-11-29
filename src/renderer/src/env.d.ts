@@ -36,6 +36,7 @@ import type { McpClientConfig, McpStatus } from '../../shared/mcp-types'
 import type { HubInstallProgress, HubPlugin, HubPluginListResult, HubPluginQuery, HubSession, HubTeam } from '../../shared/hub-types'
 import type { LlmProfile, LlmProfileListResult, LlmProfileView, LlmProviderPreset, LlmTestResult } from '../../shared/ai-types'
 import type { AiAgentEvent, AiProjectAttachment, AiAttachmentPreview, AiTurnOptions, AiProject, AiProjectCreateInput, AiProjectSummary, AiProjectTurn } from '../../shared/ai-workspace-types'
+import type { LocalAgentCli } from '../../shared/local-agent-cli-types'
 
 export interface ScriptListResponse {
   scripts: ScriptItem[]
@@ -104,6 +105,7 @@ export interface FloatingBallApi {
 
 export interface AutoforgeApi {
   ai: {
+    discoverLocalAgentClis: () => Promise<LocalAgentCli[]>
     pickProjectFolder: () => Promise<string | null>
     listProjects: () => Promise<AiProjectSummary[]>
     getProject: (id: string) => Promise<AiProject | null>

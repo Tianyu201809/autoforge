@@ -17,6 +17,8 @@ interface AiProjectRow {
   root_path: string
   language: AiProject['language']
   profile_id: string
+  agent_cli_id: AiProject['agentCliId'] | null
+  agent_thread_id: string | null
   imported_script_id: string | null
   pinned: number
   status: AiProjectStatus
@@ -69,7 +71,9 @@ function projectFromRow(row: AiProjectRow): AiProject {
     name: row.name,
     rootPath: row.root_path,
     language: row.language,
-    profileId: row.profile_id,
+    profileId: row.profile_id || undefined,
+    agentCliId: row.agent_cli_id ?? undefined,
+    agentThreadId: row.agent_thread_id ?? undefined,
     importedScriptId: row.imported_script_id ?? undefined,
     pinned: row.pinned === 1,
     status: row.status,
@@ -112,8 +116,8 @@ export class AiWorkspaceRepository {
   }
 
   listProjectSummaries(): AiProjectSummary[] {
-    return this.listProjects().map(({ id, name, rootPath, language, status, updatedAt, pinned }) => ({
-      id, name, rootPath, language, status, updatedAt, pinned
+    return this.listProjects().map(({ id, name, rootPath, language, status, updatedAt, pinned, agentCliId }) => ({
+      id, name, rootPath, language, status, updatedAt, pinned, agentCliId
     }))
   }
 
@@ -129,13 +133,14 @@ export class AiWorkspaceRepository {
     const createdAt = this.now()
     this.db.prepare(`
       INSERT INTO ai_projects (
-        id, name, root_path, language, profile_id, imported_script_id, status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?)
-    `).run(input.id, input.name.trim(), rootPath, input.language, input.profileId, input.importedScriptId ?? null, createdAt, createdAt)
+        id, name, root_path, language, profile_id, imported_script_id, status, created_at, updated_at,
+        agent_cli_id, agent_thread_id
+      ) VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, NULL)
+    `).run(input.id, input.name.trim(), rootPath, input.language, input.profileId ?? '', input.importedScriptId ?? null, createdAt, createdAt, input.agentCliId ?? null)
     return this.getProject(input.id)!
   }
 
-  updateProject(id: string, patch: Partial<Pick<AiProject, 'name' | 'profileId' | 'importedScriptId' | 'status' | 'pinned'>>): AiProject | null {
+  updateProject(id: string, patch: Partial<Pick<AiProject, 'name' | 'profileId' | 'agentCliId' | 'agentThreadId' | 'importedScriptId' | 'status' | 'pinned'>>): AiProject | null {
     const current = this.getProject(id)
     if (!current) return null
     if (patch.status && patch.status !== current.status && !PROJECT_TRANSITIONS[current.status].includes(patch.status)) {
@@ -144,15 +149,17 @@ export class AiWorkspaceRepository {
     const next = {
       name: patch.name?.trim() ?? current.name,
       profileId: patch.profileId ?? current.profileId,
+      agentCliId: patch.agentCliId ?? current.agentCliId,
+      agentThreadId: patch.agentThreadId ?? current.agentThreadId,
       importedScriptId: patch.importedScriptId ?? current.importedScriptId ?? null,
       status: patch.status ?? current.status,
       pinned: patch.pinned ?? current.pinned,
       updatedAt: this.now()
     }
     this.db.prepare(`
-      UPDATE ai_projects SET name = ?, profile_id = ?, imported_script_id = ?, status = ?, pinned = ?, updated_at = ?
+      UPDATE ai_projects SET name = ?, profile_id = ?, agent_cli_id = ?, agent_thread_id = ?, imported_script_id = ?, status = ?, pinned = ?, updated_at = ?
       WHERE id = ?
-    `).run(next.name, next.profileId, next.importedScriptId, next.status, next.pinned ? 1 : 0, next.updatedAt, id)
+    `).run(next.name, next.profileId ?? '', next.agentCliId ?? null, next.agentThreadId ?? null, next.importedScriptId, next.status, next.pinned ? 1 : 0, next.updatedAt, id)
     return this.getProject(id)
   }
 

@@ -12,6 +12,7 @@ import {
 import { MIGRATION_007 } from './migrations/007-ai-workspace'
 import { MIGRATION_008 } from './migrations/008-ai-project-pinned'
 import { MIGRATION_009 } from './migrations/009-ai-turn-attachments'
+import { MIGRATION_010 } from './migrations/010-ai-project-local-agent'
 import { migrateFromJsonIfNeeded } from './migrate-from-json'
 import { createRepositories } from './repositories'
 import { openSqliteDatabase, type SqliteDatabase } from './sqlite-adapter'
@@ -132,6 +133,10 @@ function runMigrations(database: SqliteDatabase): void {
   if (currentVersion < 9) {
     database.exec(MIGRATION_009)
     database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(9)
+  }
+  if (currentVersion < 10) {
+    database.exec(MIGRATION_010)
+    database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(10)
   }
 }
 

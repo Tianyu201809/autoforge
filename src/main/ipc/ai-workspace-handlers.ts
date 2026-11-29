@@ -49,16 +49,19 @@ export function registerAiWorkspaceIpcHandlers(
       typeof value.rootPath !== 'string' || !value.rootPath.trim() ||
       typeof value.name !== 'string' || !value.name.trim() ||
       (value.language !== 'javascript' && value.language !== 'python') ||
-      typeof value.profileId !== 'string' || !value.profileId.trim() ||
-      Object.keys(value).some((key) => !['rootPath', 'name', 'language', 'profileId'].includes(key))
+      Object.keys(value).some((key) => !['rootPath', 'name', 'language', 'profileId', 'agentCliId'].includes(key))
     ) {
       throw new Error('项目输入无效')
     }
+    const profileId = typeof value.profileId === 'string' && value.profileId.trim() ? value.profileId.trim() : undefined
+    const agentCliId = value.agentCliId === 'codex' ? 'codex' : undefined
+    if ((profileId ? 1 : 0) + (agentCliId ? 1 : 0) !== 1 || (value.agentCliId !== undefined && !agentCliId)) throw new Error('请选择一个有效的模型或 Agent CLI')
     return service.createProject({
       rootPath: value.rootPath,
       name: value.name,
       language: value.language,
-      profileId: value.profileId
+      profileId,
+      agentCliId
     })
   })
   register(IPC.AI_PROJECT_RENAME, (_event, id, name) => {

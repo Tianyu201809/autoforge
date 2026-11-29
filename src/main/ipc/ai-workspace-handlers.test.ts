@@ -22,7 +22,10 @@ function harness() {
     listProjects: () => [],
     getProject: () => project,
     listTurns: () => [{ id: 'turn-1', projectId: project.id, role: 'user' as const, content: 'saved prompt', status: 'complete' as const, createdAt: '2026-11-22T00:00:00.000Z' }],
-    createProject: async () => project,
+    createProject: async (input: { profileId?: string; agentCliId?: 'codex' }) => {
+      calls.push(`create:${input.agentCliId ?? input.profileId}`)
+      return { ...project, ...input }
+    },
     renameProject: (_id: string, name: string) => ({ ...project, name }),
     setProjectPinned: (_id: string, pinned: boolean) => ({ ...project, pinned }),
     removeProject: () => true,
@@ -55,6 +58,17 @@ function harness() {
 test('rejects malformed project payloads at the IPC boundary', async () => {
   const { invoke } = harness()
   assert.throws(() => invoke(IPC.AI_PROJECT_CREATE, { rootPath: 12 }), /项目输入无效/)
+})
+
+test('accepts one local CLI selection and rejects conflicting runtimes', async () => {
+  const { invoke, calls } = harness()
+  await invoke(IPC.AI_PROJECT_CREATE, {
+    rootPath: 'C:/workspace', name: 'Codex project', language: 'javascript', agentCliId: 'codex'
+  })
+  assert.deepEqual(calls, ['create:codex'])
+  assert.throws(() => invoke(IPC.AI_PROJECT_CREATE, {
+    rootPath: 'C:/workspace', name: 'Mixed project', language: 'javascript', profileId: 'profile-1', agentCliId: 'codex'
+  }), /请选择一个有效的模型或 Agent CLI/)
 })
 
 test('routes Agent events to the renderer that started the turn', async () => {

@@ -15,6 +15,8 @@ const narrow = ref(false)
 const inspectorResizeCleanup = ref<(() => void) | null>(null)
 const { pushToast } = useToast()
 const currentProfile = computed(() => state.profiles.value.find((profile) => profile.id === state.activeProfileId.value))
+const activeAgentLabel = computed(() => state.activeProject.value?.agentCliId === 'codex' ? 'Codex CLI' : currentProfile.value?.name ?? '选择模型')
+const localCodex = computed(() => state.localAgentClis.value.find((agent) => agent.id === 'codex' && agent.integration === 'codex-app-server'))
 const conversation = computed(() => state.turns.value.filter((turn) => turn.role === 'user' || turn.content).map(turn => ({ ...turn, html: turn.role === 'assistant' ? renderAiMarkdown(turn.content) : '' })))
 const streamingHtml = computed(() => renderAiMarkdown(state.streamingText.value))
 const conversationElement = ref<HTMLElement | null>(null)
@@ -90,7 +92,7 @@ function folderName(path: string): string {
 async function startProject(): Promise<void> {
   const folder = await state.chooseProjectFolder()
   if (!folder) return
-  if (!state.projectDraft.profileId && state.activeProfileId.value) {
+  if (state.projectDraft.runtime === 'model' && !state.projectDraft.profileId && state.activeProfileId.value) {
     state.projectDraft.profileId = state.activeProfileId.value
   }
   state.creating.value = true
@@ -98,12 +100,21 @@ async function startProject(): Promise<void> {
 }
 
 async function submitProject(): Promise<void> {
+  const useLocalAgent = state.projectDraft.runtime === 'agent-cli'
   const profileId = state.projectDraft.profileId || state.activeProfileId.value
-  if (!profileId) {
+  if (useLocalAgent && !localCodex.value) {
+    state.error.value = '请先安装并扫描已接入的 Codex CLI'
+    return
+  }
+  if (!useLocalAgent && !profileId) {
     state.error.value = '请先在设置中添加模型配置'
     return
   }
-  await state.createProject({ ...state.projectDraft, profileId })
+  await state.createProject({
+    ...state.projectDraft,
+    profileId: useLocalAgent ? '' : profileId,
+    agentCliId: useLocalAgent ? 'codex' : ''
+  })
 }
 
 async function renameProject(project: (typeof state.projects.value)[number]): Promise<void> {
@@ -264,16 +275,30 @@ async function confirmRemoveProject(project: (typeof state.projects.value)[numbe
               <option value="python">Python</option>
             </select>
           </label>
-          <label>模型
+          <label>Agent 来源
+            <select v-model="state.projectDraft.runtime">
+              <option value="model">Autoforge 模型配置</option>
+              <option value="agent-cli">本机 Agent CLI</option>
+            </select>
+          </label>
+          <label v-if="state.projectDraft.runtime === 'model'">模型
             <select v-model="state.projectDraft.profileId" required>
               <option value="" disabled>选择模型配置</option>
               <option v-for="profile in state.profiles.value" :key="profile.id" :value="profile.id" :disabled="!profile.hasCredentials">{{ profile.name }} · {{ profile.model }}{{ profile.hasCredentials ? '' : '（未配置凭据）' }}</option>
             </select>
           </label>
-          <p v-if="!state.profiles.value.some((profile) => profile.hasCredentials)" class="ai-project-warning"><CircleAlert :size="15" />请先添加并配置模型凭据。</p>
+          <label v-else>本机 Agent
+            <select v-model="state.projectDraft.agentCliId" required>
+              <option value="" disabled>选择已接入的 CLI</option>
+              <option v-if="localCodex" value="codex">Codex CLI · {{ localCodex.version ?? '版本未知' }}</option>
+            </select>
+          </label>
+          <p v-if="state.projectDraft.runtime === 'model' && !state.profiles.value.some((profile) => profile.hasCredentials)" class="ai-project-warning"><CircleAlert :size="15" />请先添加并配置模型凭据。</p>
+          <p v-else-if="state.projectDraft.runtime === 'agent-cli' && !localCodex" class="ai-project-warning"><CircleAlert :size="15" />没有发现已接入的 Codex CLI。请检查“设置 → 本机 Agent”并重新扫描。</p>
+          <p v-else-if="state.projectDraft.runtime === 'agent-cli'" class="ai-project-warning"><CircleAlert :size="15" />Codex 会在项目的 workspace-write 沙箱中运行工具并编辑文件。Autoforge 不会自动检查、导入或运行脚本，素材附件暂不可用。</p>
           <div class="ai-create-actions">
             <button type="button" class="ai-button-secondary" @click="state.creating.value = false">取消</button>
-            <button type="submit" class="ai-button-primary" :disabled="!state.profiles.value.some((profile) => profile.hasCredentials)">创建项目</button>
+            <button type="submit" class="ai-button-primary" :disabled="state.projectDraft.runtime === 'model' ? !state.profiles.value.some((profile) => profile.hasCredentials) : !localCodex">创建项目</button>
           </div>
         </form>
       </div>
@@ -334,7 +359,7 @@ async function confirmRemoveProject(project: (typeof state.projects.value)[numbe
               @keydown.meta.enter.prevent="state.sendMessage()"
             />
             <div class="ai-composer-footer">
-              <div class="ai-composer-tools"><button type="button" class="ai-add-attachment" aria-label="添加素材" title="添加图片或 UTF-8 文本素材（最多 8 个）" :disabled="state.busy.value || state.attaching.value" @click="state.addAttachments()"><LoaderCircle v-if="state.attaching.value" class="ai-spin" :size="16" /><Paperclip v-else :size="16" /></button><span class="ai-model-label"><span>{{ currentProfile?.name ?? '选择模型' }}</span><ChevronDown :size="13" /></span></div>
+              <div class="ai-composer-tools"><button type="button" class="ai-add-attachment" aria-label="添加素材" :title="state.activeProject.value.agentCliId ? '本机 Codex 项目暂不支持素材附件' : '添加图片或 UTF-8 文本素材（最多 8 个）'" :disabled="state.activeProject.value.agentCliId || state.busy.value || state.attaching.value" @click="state.addAttachments()"><LoaderCircle v-if="state.attaching.value" class="ai-spin" :size="16" /><Paperclip v-else :size="16" /></button><span class="ai-model-label"><span>{{ activeAgentLabel }}</span><ChevronDown :size="13" /></span></div>
               <button v-if="state.busy.value" type="button" class="ai-send-button ai-stop-button" title="停止生成" aria-label="停止生成" @click="state.cancelTurn()"><Square :size="14" /></button>
               <button v-else type="submit" class="ai-send-button" title="发送消息" aria-label="发送消息" :disabled="state.attaching.value || (!state.prompt.value.trim() && !state.pendingAttachments.value.length)"><Send :size="15" /></button>
             </div>

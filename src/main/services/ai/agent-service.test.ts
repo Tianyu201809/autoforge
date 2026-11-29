@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { LlmProviderAdapter, LlmRequest } from './provider-contract'
 import type { LlmStreamEvent } from '../../../shared/ai-types'
-import type { AiProject, AiProjectTurn } from '../../../shared/ai-workspace-types'
+import type { AiProject, AiProjectCreateInput, AiProjectTurn } from '../../../shared/ai-workspace-types'
 import { createProjectWorkspace } from './project-workspace'
 import { createAgentService } from './agent-service'
 import type { AgentServiceOptions } from './agent-service'
@@ -19,7 +19,7 @@ function createHarness(
   const turns = new Map<string, AiProjectTurn[]>()
   let nextId = 0
   const repository = {
-    createProject(input: { id: string; name: string; rootPath: string; language: AiProject['language']; profileId: string }) {
+    createProject(input: AiProjectCreateInput) {
       const now = '2026-11-22T00:00:00.000Z'
       const project: AiProject = { ...input, pinned: false, status: 'ready', createdAt: now, updatedAt: now }
       projects.set(project.id, project)
@@ -27,7 +27,7 @@ function createHarness(
       return project
     },
     listProjects: () => [...projects.values()],
-    listProjectSummaries: () => [...projects.values()].map(({ id, name, rootPath, language, status, updatedAt, pinned }) => ({ id, name, rootPath, language, status, updatedAt, pinned })),
+    listProjectSummaries: () => [...projects.values()].map(({ id, name, rootPath, language, status, updatedAt, pinned, agentCliId }) => ({ id, name, rootPath, language, status, updatedAt, pinned, agentCliId })),
     getProject: (id: string) => projects.get(id) ?? null,
     updateProject(id: string, patch: Partial<AiProject>) {
       const project = projects.get(id)
@@ -169,6 +169,37 @@ test('normal chat writes files without checking or importing them', async (t) =>
   assert.deepEqual(imported, [])
   assert.equal(projects.get(project.id)?.importedScriptId, undefined)
   assert.equal(turn.status, 'complete')
+})
+
+test('routes a Codex project through the local Agent runtime and persists its thread ID', async (t) => {
+  const localTurns: Array<{ projectId: string; message: string; threadId?: string }> = []
+  const { root, service, serviceOptions, calls, turns } = createHarness(async function* () {
+    yield { type: 'complete', finishReason: 'stop' }
+  }, {
+    localAgents: {
+      runTurn: async (input) => {
+        localTurns.push({ projectId: input.projectId, message: input.message, threadId: input.threadId })
+        input.onThreadId('codex-thread-1')
+        input.onDelta('Created the script.')
+        input.onFileChanges(['index.mjs'])
+      },
+      closeProject: () => undefined,
+      closeAll: () => undefined
+    }
+  })
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const project = await service.createProject({ rootPath: root, name: 'Codex project', language: 'javascript', agentCliId: 'codex' })
+  const events: Array<{ type: string; [key: string]: unknown }> = []
+
+  const turn = await service.startTurn(project.id, 'Create a script', (event) => events.push(event))
+
+  assert.deepEqual(localTurns, [{ projectId: project.id, message: 'Create a script', threadId: undefined }])
+  assert.deepEqual(calls, [])
+  assert.equal(serviceOptions.repository.getProject(project.id)?.agentThreadId, 'codex-thread-1')
+  assert.equal(turn.content, 'Created the script.')
+  assert.deepEqual(turns.get(project.id)?.map((item) => item.content), ['Create a script', 'Created the script.'])
+  assert.deepEqual(turn.changes, ['index.mjs'])
+  assert.equal(events.some((event) => event.type === 'file_changes'), true)
 })
 
 test('manual import builds and imports without resolving a model', async (t) => {

@@ -10,6 +10,7 @@ import SkinPicker from './SkinPicker.vue'
 import ShortcutRecorder from './ShortcutRecorder.vue'
 import AppFeatureModal from './AppFeatureModal.vue'
 import ModelProfilesView from './ModelProfilesView.vue'
+import LocalAgentClisView from './LocalAgentClisView.vue'
 import { askConfirm } from '../composables/useConfirmDialog'
 import { environmentEncryptionNotice, environmentReadable } from '../lib/environment-encryption-status'
 import { useToast } from '../composables/useToast'
@@ -18,7 +19,7 @@ const { pushToast } = useToast()
 
 const props = defineProps<{ open: boolean; inline?: boolean }>()
 
-type SettingsSectionId = 'overview' | 'models' | 'mcp' | 'window' | 'runtime' | 'tools' | 'logs'
+type SettingsSectionId = 'overview' | 'models' | 'agents' | 'mcp' | 'window' | 'runtime' | 'tools' | 'logs'
 type SaveState = 'idle' | 'saving' | 'saved' | 'error'
 type McpConfigTarget = 'codex' | 'generic'
 
@@ -31,6 +32,7 @@ interface SettingsSection {
 
 const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: 'models', label: '模型', description: 'AI 提供商', icon: Bot },
+  { id: 'agents', label: '本机 Agent', description: 'Agent CLI', icon: Terminal },
   { id: 'mcp', label: 'MCP', description: '智能体接入', icon: Code2 },
   { id: 'overview', label: '概览', description: '产品与 Hub', icon: Boxes },
   { id: 'window', label: '窗口与外观', description: '显示与皮肤', icon: AppWindow },
@@ -955,6 +957,10 @@ async function removeGlobalPythonDep(name: string): Promise<void> {
 
             <template v-else-if="activeSection === 'models'">
               <ModelProfilesView :active="activeSection === 'models'" />
+            </template>
+
+            <template v-else-if="activeSection === 'agents'">
+              <LocalAgentClisView :active="activeSection === 'agents'" />
             </template>
 
             <template v-else-if="activeSection === 'window'">

@@ -34,6 +34,7 @@ function createHarness() {
     listProjects: async () => projects,
     getProject: async (id: string) => id === project.id ? project : id === secondProject.id ? secondProject : null,
     listProjectTurns: async () => [],
+    discoverLocalAgentClis: async () => [{ id: 'codex' as const, name: 'Codex', command: 'codex', executablePath: 'C:/tools/codex.exe', version: 'codex-cli 0.1.0', integration: 'codex-app-server' as const }],
     createProject: async (input: Omit<AiProjectCreateInput, 'id'>) => {
       calls.push({ method: 'createProject', value: input })
       projects = [{ id: project.id, name: input.name, rootPath: input.rootPath, language: input.language, status: 'ready', updatedAt: 'now', pinned: false }]
@@ -95,6 +96,35 @@ test('creates a project from the selected folder and restores the saved project'
   assert.equal(harness.calls[0]?.method, 'createProject')
   assert.equal(state.activeProject.value?.id, 'project-a')
   assert.equal(state.projects.value.length, 1)
+  scope.stop()
+})
+
+test('creates a project with a local Agent CLI instead of a model profile', async () => {
+  const harness = createHarness()
+  const scope = effectScope()
+  const state = scope.run(() => useAiProjectWorkspace(harness.api, () => 'project-new'))!
+  await state.load()
+  await state.createProject({ name: 'Codex project', language: 'javascript', profileId: '', agentCliId: 'codex' })
+
+  const createCall = harness.calls.find((call) => call.method === 'createProject')
+  assert.deepEqual(createCall?.value, {
+    name: 'Codex project', language: 'javascript', rootPath: 'C:/local/work', agentCliId: 'codex'
+  })
+  scope.stop()
+})
+
+test('restores Codex file changes from the saved turn', async () => {
+  const harness = createHarness()
+  harness.api.listProjectTurns = async () => [{
+    id: 'turn-changes', projectId: harness.project.id, role: 'assistant', content: 'Updated the script.', status: 'complete',
+    changes: ['index.mjs'], createdAt: 'now'
+  }]
+  const scope = effectScope()
+  const state = scope.run(() => useAiProjectWorkspace(harness.api))!
+  await state.load()
+  await state.openProject(harness.project.id)
+
+  assert.deepEqual(state.fileChanges.value, ['index.mjs'])
   scope.stop()
 })
 

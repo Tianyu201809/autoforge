@@ -47,7 +47,7 @@ evidence:
 
 **前置依赖**：[架构说明](../architecture.md) 中的主进程、preload、渲染进程与脚本注册表分层。
 
-本文记录 Autoforge 单仓内模型配置、AI 项目会话、受限文件操作、手动构建与静态检查、脚本注册的完整实现入口。
+本文记录 Autoforge 单仓内模型配置、AI 项目会话、受限文件操作、手动构建与静态检查、脚本注册的实现入口。2026-11-29 起，项目工作区增加本机 Agent CLI 执行模式，迁移边界与后续计划见[本机 Agent CLI 工作区设计](../superpowers/specs/2026-11-29-local-agent-cli-workspace-design.md)。
 
 ## 1. 整体架构
 
@@ -95,12 +95,14 @@ flowchart TB
 | AiProject.rootPath | string | 规范化后的用户项目目录 |
 | AiProject.language | javascript / python | 生成包的脚本语言 |
 | AiProject.profileId | string | 项目关联的模型配置 |
+| AiProject.agentCliId | codex? | 项目关联的本机 Agent CLI，migration 010 新增 |
+| AiProject.agentThreadId | string? | Agent CLI 的可恢复线程 ID，migration 010 新增 |
 | AiProject.importedScriptId | string? | 已导入脚本 ID，用于后续原位更新 |
 | AiProject.pinned | boolean | 项目是否置顶，SQLite migration 008 持久化 |
 | AiProjectTurn.status | running / complete / cancelled / error | 对话轮次状态 |
 | AiAgentEvent.type | discriminated union | assistant_delta、tool、file_changes、check_result、import_result、turn_finished |
 
-项目表和轮次表由迁移 007-ai-workspace.ts 建立。迁移 008-ai-project-pinned.ts 增加置顶字段和排序索引。密钥与额外请求头值不进入 SQLite。
+项目表和轮次表由迁移 007-ai-workspace.ts 建立。迁移 008-ai-project-pinned.ts 增加置顶字段和排序索引，迁移 010-ai-project-local-agent.ts 增加本机 Agent 关联字段。旧项目保留模型 profile 关联。密钥与额外请求头值不进入 SQLite。
 
 ## 3. 入口流程
 
@@ -179,3 +181,4 @@ AiProjectWorkspace 显示项目列表、持久化对话、流式 Agent 输出、
 | [架构说明](../architecture.md) | Electron 分层、主进程模块与应用生命周期 |
 | [脚本包规范](../script-spec.md) | Agent 生成包使用的 autoforge.json 契约 |
 | [设计规格](../superpowers/specs/2026-11-22-v2-agent-workspace-design.md) | 已批准的 v2.0 功能范围 |
+| [本机 Agent CLI 工作区设计](../superpowers/specs/2026-11-29-local-agent-cli-workspace-design.md) | CLI 发现、Codex App Server 接入与分阶段迁移 |

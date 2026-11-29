@@ -39,6 +39,7 @@ import type { McpClientConfig, McpStatus } from '../shared/mcp-types'
 import type { HubInstallProgress, HubPlugin, HubPluginListResult, HubPluginQuery, HubSession, HubTeam } from '../shared/hub-types'
 import type { LlmProfile, LlmProfileListResult, LlmProfileView, LlmProviderPreset, LlmTestResult } from '../shared/ai-types'
 import type { AiAgentEvent, AiProjectAttachment, AiAttachmentPreview, AiTurnOptions, AiProject, AiProjectCreateInput, AiProjectSummary, AiProjectTurn } from '../shared/ai-workspace-types'
+import type { LocalAgentCli } from '../shared/local-agent-cli-types'
 
 export interface EditorFileStatePayload {
   content: string
@@ -111,6 +112,7 @@ const api = {
 
 const autoforge = {
   ai: {
+    discoverLocalAgentClis: (): Promise<LocalAgentCli[]> => ipcRenderer.invoke(IPC.AI_AGENT_CLI_DISCOVER),
     pickProjectFolder: (): Promise<string | null> => ipcRenderer.invoke(IPC.AI_PROJECT_PICK_FOLDER),
     listProjects: (): Promise<AiProjectSummary[]> => ipcRenderer.invoke(IPC.AI_PROJECTS_LIST),
     getProject: (id: string): Promise<AiProject | null> => ipcRenderer.invoke(IPC.AI_PROJECT_GET, id),

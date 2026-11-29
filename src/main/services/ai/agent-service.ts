@@ -20,6 +20,7 @@ import { validateProjectRoot, createProjectWorkspace } from './project-workspace
 import { createProjectChecks } from './project-checks'
 import { createProjectBuilder } from './project-builder'
 import { makeAutoforgeDevelopmentPrompt } from './autoforge-development-prompt'
+import type { LocalAgentRuntime } from './codex-app-server'
 
 const MAX_TOOL_ROUNDS = 8
 const MAX_TOOL_CALLS = 24
@@ -55,6 +56,7 @@ export interface AgentServiceOptions {
   workspace: ReturnType<typeof createProjectWorkspace>
   checks: ReturnType<typeof createProjectChecks>
   registry: ProjectRegistry
+  localAgents?: LocalAgentRuntime
   idFactory?: () => string
   now?: () => string
   maxToolRounds?: number
@@ -241,7 +243,14 @@ export function createAgentService(options: AgentServiceOptions) {
   async function createProject(input: Omit<AiProjectCreateInput, 'id'>): Promise<AiProject> {
     if (!input.name?.trim()) throw new Error('项目名称不能为空')
     if (input.language !== 'javascript' && input.language !== 'python') throw new Error('项目语言无效')
-    options.profiles.resolveProvider(input.profileId)
+    if (input.agentCliId) {
+      if (input.profileId) throw new Error('项目只能选择一种 Agent 运行方式')
+      if (input.agentCliId !== 'codex') throw new Error('所选 Agent CLI 尚未接入')
+      if (!options.localAgents) throw new Error('本机 Agent CLI 运行时未初始化')
+    } else {
+      if (!input.profileId?.trim()) throw new Error('请选择模型配置或本机 Agent CLI')
+      options.profiles.resolveProvider(input.profileId)
+    }
     const root = validateProjectRoot(input.rootPath)
     return options.repository.createProject({
       ...input,
@@ -276,6 +285,7 @@ export function createAgentService(options: AgentServiceOptions) {
   function removeProject(id: string): boolean {
     if (activeTurns.has(id)) return false
     if (!options.repository.getProject(id)) return false
+    void options.localAgents?.closeProject(id)
     options.attachments?.removeProject(id)
     return options.repository.removeProject(id)
   }
@@ -292,7 +302,7 @@ export function createAgentService(options: AgentServiceOptions) {
     }
     const project = options.repository.getProject(projectId)
     if (!project) throw new Error('AI 项目不存在')
-    const resolved = options.profiles.resolveProvider(project.profileId)
+    const resolved = project.agentCliId ? undefined : options.profiles.resolveProvider(project.profileId ?? '')
     let history = options.repository.listTurns(projectId)
     let retry: AiProjectTurn | undefined
     if (turnOptions.retryUserTurnId) {
@@ -309,8 +319,9 @@ export function createAgentService(options: AgentServiceOptions) {
       if (!options.attachments) throw new Error('附件存储未初始化')
       return options.attachments.read(projectId, id).metadata
     })
+    if (project.agentCliId && attachments.length) throw new Error('当前本机 Agent 会话暂不支持附件')
     if (attachments.reduce((sum, a) => sum + a.size, 0) > ATTACHMENT_LIMITS.totalBytes) throw new Error('附件总大小超过 20 MB')
-    const messages = buildMessages(project, history, toMessage(projectId, message, attachments))
+    const messages = project.agentCliId ? [] : buildMessages(project, history, toMessage(projectId, message, attachments))
     if (!retry) options.repository.appendTurn(projectId, {
       id: idFactory(), role: 'user', content: message, attachments: attachments.length ? attachments : undefined, status: 'complete', createdAt: now()
     })
@@ -346,6 +357,46 @@ export function createAgentService(options: AgentServiceOptions) {
 
     try {
       setStatus(projectId, 'generating')
+      if (project.agentCliId === 'codex') {
+        if (!options.localAgents) throw new Error('本机 Agent CLI 运行时未初始化')
+        const localChangedPaths = new Set<string>()
+        await options.localAgents.runTurn({
+          projectId,
+          agentCliId: 'codex',
+          rootPath: project.rootPath,
+          threadId: project.agentThreadId,
+          message,
+          signal: controller.signal,
+          developerInstructions: [
+            'Create and maintain Autoforge scripts in the selected project directory.',
+            'Use the workspace-write sandbox. Keep changes within the selected project.',
+            'Do not run generated scripts and do not import them into Autoforge. The user triggers validation and import separately.',
+            makeAutoforgeDevelopmentPrompt(project.language)
+          ].join('\n'),
+          onThreadId: (agentThreadId) => { options.repository.updateProject(projectId, { agentThreadId }) },
+          onDelta: (text) => {
+            if (accumulatedText.length + text.length > MAX_ASSISTANT_TEXT_CHARS) {
+              controller.abort()
+              return
+            }
+            accumulatedText += text
+            safeEmit(onEvent, { type: 'assistant_delta', projectId, turnId: assistantTurn.id, text })
+          },
+          onActivity: (toolName) => safeEmit(onEvent, { type: 'tool_started', projectId, turnId: assistantTurn.id, toolName }),
+          onFileChanges: (paths) => {
+            for (const path of paths) localChangedPaths.add(path)
+            const changedPaths = [...localChangedPaths]
+            options.repository.updateTurn(projectId, assistantTurn.id, { changes: changedPaths })
+            safeEmit(onEvent, {
+              type: 'file_changes', projectId, turnId: assistantTurn.id,
+              changes: { applied: changedPaths, conflicts: [], rollbackFailed: [] }
+            })
+          }
+        })
+        setStatus(projectId, 'ready')
+        return finishTurn('complete')
+      }
+      if (!resolved) throw new Error('Agent 运行时配置无效')
       for (let round = 0; round < maxToolRounds; round += 1) {
         if (controller.signal.aborted) throw new Error('turn cancelled')
         if (messageChars(messages) > MAX_CONTEXT_CHARS || messageBytes(messages) > ATTACHMENT_LIMITS.requestBytes) throw new Error('对话内容超过上下文限制')

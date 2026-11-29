@@ -30,7 +30,7 @@ test('workspace renders Markdown, attaches previews, sends and restores history'
       let listener=()=>{}
       window.autoforge={system:{openPath:async path=>{window.folderPath=path;return true},openInExternalEditor:async path=>{window.editorPath=path;return {ok:true}}},ai:{
         listProjects:async()=>[project,{...project,id:'project-b',name:'Other project',rootPath:'C:/other-project'}],getProject:async()=>project,listProjectTurns:async()=>structuredClone(turns),
-        listProfiles:async()=>({profiles:[{id:'p',name:'Vision',hasCredentials:true}],activeProfileId:'p',credentialPersistent:true}),
+        listProfiles:async()=>({profiles:[{id:'p',name:'Vision',hasCredentials:true}],activeProfileId:'p',credentialPersistent:true}),discoverLocalAgentClis:async()=>[],
         onAgentEvent:cb=>{listener=cb;return()=>{}},
         pickAttachments:async()=>[asset],previewAttachment:async()=>({metadata:asset,dataUrl:img}),removeAttachment:async()=>true,
         startTurn:async(id,message,options)=>{

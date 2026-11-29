@@ -1,4 +1,4 @@
-import { dialog, ipcMain, shell, type BrowserWindow } from 'electron'
+import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
 import { createHash, randomBytes } from 'crypto'
 import { existsSync, statSync, writeFileSync } from 'fs'
 import { join } from 'node:path'
@@ -36,6 +36,8 @@ import { OPENAI_COMPATIBLE_PRESETS } from '../services/ai/provider-presets'
 import { registerModelProfileIpcHandlers } from '../services/ai/model-profile-ipc'
 import { createProjectAttachmentStore } from '../services/ai/project-attachment-store'
 import { createAgentService } from '../services/ai/agent-service'
+import { createLocalAgentCliDiscovery } from '../services/ai/local-agent-cli-discovery'
+import { createLocalAgentRuntime } from '../services/ai/codex-app-server'
 import type { AiProjectConversationExport } from '../../shared/ai-workspace-types'
 import { createProjectWorkspace } from '../services/ai/project-workspace'
 import { createProjectChecks } from '../services/ai/project-checks'
@@ -118,6 +120,11 @@ export function registerIpcHandlers(
     }
   })
   const aiWorkspaceRepository = new AiWorkspaceRepository(getDb())
+  const localAgentCliDiscovery = createLocalAgentCliDiscovery()
+  const localAgentRuntime = createLocalAgentRuntime({
+    discover: () => localAgentCliDiscovery.discover(),
+    appVersion: app.getVersion()
+  })
   const aiProjectWorkspace = createProjectWorkspace((id) => aiWorkspaceRepository.getProject(id)?.rootPath ?? null)
   const projectChecks = createProjectChecks({
     resolvePython: async () => {
@@ -132,7 +139,8 @@ export function registerIpcHandlers(
     profiles: modelProfileService,
     workspace: aiProjectWorkspace,
     checks: projectChecks,
-    registry: scriptRegistry
+    registry: scriptRegistry,
+    localAgents: localAgentRuntime
   })
   let pendingAuthorization: { state: string; verifier: string; expiresAt: number } | null = null
   setHubAuthorizationCallback(async (code, state) => {
@@ -195,6 +203,14 @@ export function registerIpcHandlers(
       return result.canceled ? null : result.filePaths
     }
   )
+  ipcMain.handle(IPC.AI_AGENT_CLI_DISCOVER, () => localAgentCliDiscovery.discover())
+  let stoppingLocalAgents = false
+  app.on('before-quit', (event) => {
+    if (stoppingLocalAgents) return
+    event.preventDefault()
+    stoppingLocalAgents = true
+    void localAgentRuntime.closeAll().finally(() => app.quit())
+  })
   ipcMain.handle(IPC.HUB_LOGOUT, () => hubClient.logout())
   ipcMain.handle(IPC.HUB_LIST_TEAMS, () => hubClient.listTeams())
   ipcMain.handle(IPC.HUB_LIST_PLUGINS, (_event, query: unknown) => {

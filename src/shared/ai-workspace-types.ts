@@ -1,3 +1,5 @@
+import type { LocalAgentCliId } from './local-agent-cli-types'
+
 export type AiProjectLanguage = 'javascript' | 'python'
 export type AiProjectStatus =
   | 'ready'
@@ -16,7 +18,9 @@ export interface AiProject {
   name: string
   rootPath: string
   language: AiProjectLanguage
-  profileId: string
+  profileId?: string
+  agentCliId?: LocalAgentCliId
+  agentThreadId?: string
   importedScriptId?: string
   pinned: boolean
   status: AiProjectStatus
@@ -37,14 +41,15 @@ export interface AiProjectTurn {
   createdAt: string
 }
 
-export type AiProjectSummary = Pick<AiProject, 'id' | 'name' | 'rootPath' | 'language' | 'status' | 'updatedAt' | 'pinned'>
+export type AiProjectSummary = Pick<AiProject, 'id' | 'name' | 'rootPath' | 'language' | 'status' | 'updatedAt' | 'pinned' | 'agentCliId'>
 
 export interface AiProjectCreateInput {
   id: string
   name: string
   rootPath: string
   language: AiProjectLanguage
-  profileId: string
+  profileId?: string
+  agentCliId?: LocalAgentCliId
   importedScriptId?: string
 }
 

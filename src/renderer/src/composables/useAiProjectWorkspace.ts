@@ -1,16 +1,19 @@
 import { computed, onScopeDispose, reactive, ref } from 'vue'
 import type { AiAgentEvent, AiProjectAttachment, AiAttachmentPreview, AiProject, AiProjectLanguage, AiProjectSummary, AiProjectTurn } from '../../../shared/ai-workspace-types'
 import type { LlmProfileView } from '../../../shared/ai-types'
+import type { LocalAgentCli } from '../../../shared/local-agent-cli-types'
 
 type AiWorkspaceApi = Pick<Window['autoforge']['ai'],
   'pickProjectFolder' | 'listProjects' | 'getProject' | 'listProjectTurns' | 'createProject' | 'renameProject' |
-  'setProjectPinned' | 'exportProjectTurns' | 'removeProject' |
+  'setProjectPinned' | 'exportProjectTurns' | 'removeProject' | 'discoverLocalAgentClis' |
   'pickAttachments' | 'previewAttachment' | 'removeAttachment' | 'startTurn' | 'importProject' | 'cancelTurn' | 'onAgentEvent' | 'listProfiles'>
 
 interface AiWorkspaceDraft {
   name: string
   language: AiProjectLanguage
   profileId: string
+  runtime: 'model' | 'agent-cli'
+  agentCliId: string
 }
 
 interface CheckSummary {
@@ -36,6 +39,7 @@ export function useAiProjectWorkspace(
   const turns = ref<AiProjectTurn[]>([])
   const profiles = ref<LlmProfileView[]>([])
   const activeProfileId = ref<string | null>(null)
+  const localAgentClis = ref<LocalAgentCli[]>([])
   const credentialPersistent = ref(true)
   const loading = ref(false)
   const busy = ref(false)
@@ -103,7 +107,7 @@ export function useAiProjectWorkspace(
   const checkResults = ref<CheckSummary[]>([])
   const importResult = ref<ImportSummary | null>(null)
   const creating = ref(false)
-  const projectDraft = reactive<AiWorkspaceDraft>({ name: '', language: 'javascript', profileId: '' })
+  const projectDraft = reactive<AiWorkspaceDraft>({ name: '', language: 'javascript', profileId: '', runtime: 'model', agentCliId: '' })
   const pendingFolder = ref<string | null>(null)
 
   function receiveEvent(event: AiAgentEvent): void {
@@ -141,9 +145,12 @@ export function useAiProjectWorkspace(
     loading.value = true
     error.value = ''
     try {
-      const [savedProjects, profileResult] = await Promise.all([api.listProjects(), api.listProfiles()])
+      const [savedProjects, profileResult, discoveredAgents] = await Promise.all([
+        api.listProjects(), api.listProfiles(), api.discoverLocalAgentClis()
+      ])
       projects.value = savedProjects
       profiles.value = profileResult.profiles
+      localAgentClis.value = discoveredAgents
       activeProfileId.value = profileResult.activeProfileId
       credentialPersistent.value = profileResult.credentialPersistent
       const restoredId = preferredProjectId ?? activeProject.value?.id ?? savedProjects[0]?.id
@@ -174,10 +181,11 @@ export function useAiProjectWorkspace(
           await previewAttachment(attachment)
         }
       })()
-      activeProfileId.value = project.profileId
+      if (project.profileId) activeProfileId.value = project.profileId
       streamingText.value = ''
       activeTurnId.value = null
-      fileChanges.value = []
+      const changedTurn = [...savedTurns].reverse().find((turn) => turn.changes?.length)
+      fileChanges.value = changedTurn?.changes?.filter((change): change is string => typeof change === 'string') ?? []
       const checkedTurn = [...savedTurns].reverse().find((turn) => turn.checks?.length)
       checkResults.value = checkedTurn?.checks as CheckSummary[] ?? []
       importResult.value = project.importedScriptId
@@ -203,16 +211,24 @@ export function useAiProjectWorkspace(
     }
   }
 
-  async function createProject(input: Pick<AiWorkspaceDraft, 'name' | 'language' | 'profileId'>): Promise<void> {
+  async function createProject(input: Pick<AiWorkspaceDraft, 'name' | 'language' | 'profileId' | 'agentCliId'>): Promise<void> {
     error.value = ''
     try {
       const folder = pendingFolder.value ?? await chooseProjectFolder()
       if (!folder) return
-      const project = await api.createProject({ ...input, rootPath: folder })
+      const project = await api.createProject({
+        name: input.name,
+        language: input.language,
+        rootPath: folder,
+        ...(input.agentCliId ? { agentCliId: input.agentCliId as 'codex' } : { profileId: input.profileId })
+      })
       activeProject.value = project
       onActiveProjectChange(project.id)
       pendingFolder.value = null
       projectDraft.name = ''
+      projectDraft.profileId = ''
+      projectDraft.agentCliId = ''
+      projectDraft.runtime = 'model'
       creating.value = false
       await loadProjects()
       turns.value = []
@@ -375,7 +391,7 @@ export function useAiProjectWorkspace(
   }
 
   return {
-    projects, activeProject, turns, profiles, activeProfileId, credentialPersistent, loading, busy, error,
+    projects, activeProject, turns, profiles, activeProfileId, localAgentClis, credentialPersistent, loading, busy, error,
     prompt, streamingText, activeTurnId, fileChanges, checkResults, importResult, creating, projectDraft, pendingFolder,
     load, openProject, chooseProjectFolder, createProject, renameProject, setProjectPinned, exportProjectTurns,
     pendingAttachments, attachmentPreviews, attaching, addAttachments, removeAttachment, previewAttachment, canRetry, retryMessage,
