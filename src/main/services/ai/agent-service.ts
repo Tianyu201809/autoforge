@@ -245,7 +245,7 @@ export function createAgentService(options: AgentServiceOptions) {
     if (input.language !== 'javascript' && input.language !== 'python') throw new Error('项目语言无效')
     if (input.agentCliId) {
       if (input.profileId) throw new Error('项目只能选择一种 Agent 运行方式')
-      if (input.agentCliId !== 'codex') throw new Error('所选 Agent CLI 尚未接入')
+      if (input.agentCliId !== 'codex' && input.agentCliId !== 'claude') throw new Error('所选 Agent CLI 尚未接入')
       if (!options.localAgents) throw new Error('本机 Agent CLI 运行时未初始化')
     } else {
       if (!input.profileId?.trim()) throw new Error('请选择模型配置或本机 Agent CLI')
@@ -357,19 +357,19 @@ export function createAgentService(options: AgentServiceOptions) {
 
     try {
       setStatus(projectId, 'generating')
-      if (project.agentCliId === 'codex') {
+      if (project.agentCliId) {
         if (!options.localAgents) throw new Error('本机 Agent CLI 运行时未初始化')
         const localChangedPaths = new Set<string>()
         await options.localAgents.runTurn({
           projectId,
-          agentCliId: 'codex',
+          agentCliId: project.agentCliId,
           rootPath: project.rootPath,
           threadId: project.agentThreadId,
           message,
           signal: controller.signal,
           developerInstructions: [
             'Create and maintain Autoforge scripts in the selected project directory.',
-            'Use the workspace-write sandbox. Keep changes within the selected project.',
+            'Keep changes within the selected project.',
             'Do not run generated scripts and do not import them into Autoforge. The user triggers validation and import separately.',
             makeAutoforgeDevelopmentPrompt(project.language)
           ].join('\n'),

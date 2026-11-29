@@ -113,6 +113,24 @@ test('creates a project with a local Agent CLI instead of a model profile', asyn
   scope.stop()
 })
 
+test('creates a Claude Code project when its CLI protocol is discovered', async () => {
+  const harness = createHarness()
+  harness.api.discoverLocalAgentClis = async () => [{
+    id: 'claude', name: 'Claude Code', command: 'claude', executablePath: 'C:/tools/claude.exe',
+    version: '2.1.332', integration: 'claude-stream-json'
+  }]
+  const scope = effectScope()
+  const state = scope.run(() => useAiProjectWorkspace(harness.api, () => 'project-new'))!
+  await state.load()
+  await state.createProject({ name: 'Claude project', language: 'python', profileId: '', agentCliId: 'claude' })
+
+  const createCall = harness.calls.find((call) => call.method === 'createProject')
+  assert.deepEqual(createCall?.value, {
+    name: 'Claude project', language: 'python', rootPath: 'C:/local/work', agentCliId: 'claude'
+  })
+  scope.stop()
+})
+
 test('restores Codex file changes from the saved turn', async () => {
   const harness = createHarness()
   harness.api.listProjectTurns = async () => [{

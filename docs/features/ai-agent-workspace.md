@@ -95,7 +95,7 @@ flowchart TB
 | AiProject.rootPath | string | 规范化后的用户项目目录 |
 | AiProject.language | javascript / python | 生成包的脚本语言 |
 | AiProject.profileId | string | 项目关联的模型配置 |
-| AiProject.agentCliId | codex? | 项目关联的本机 Agent CLI，migration 010 新增 |
+| AiProject.agentCliId | codex / claude? | 项目关联的本机 Agent CLI，migration 010 新增 |
 | AiProject.agentThreadId | string? | Agent CLI 的可恢复线程 ID，migration 010 新增 |
 | AiProject.importedScriptId | string? | 已导入脚本 ID，用于后续原位更新 |
 | AiProject.pinned | boolean | 项目是否置顶，SQLite migration 008 持久化 |

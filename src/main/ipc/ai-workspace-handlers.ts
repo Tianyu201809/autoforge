@@ -1,6 +1,7 @@
 import type { AiAgentEvent, AiProjectAttachment, AiAttachmentPreview, AiTurnOptions, AiProject, AiProjectConversationExport, AiProjectCreateInput, AiProjectSummary, AiProjectTurn } from '../../shared/ai-workspace-types'
 import { IPC } from '../../shared/ipc-channels'
 import { createProjectConversationExport } from '../services/ai/project-conversation-export'
+import type { LocalAgentCliId } from '../../shared/local-agent-cli-types'
 
 interface IpcEvent {
   sender: { send(channel: string, payload: AiAgentEvent): void }
@@ -54,7 +55,10 @@ export function registerAiWorkspaceIpcHandlers(
       throw new Error('项目输入无效')
     }
     const profileId = typeof value.profileId === 'string' && value.profileId.trim() ? value.profileId.trim() : undefined
-    const agentCliId = value.agentCliId === 'codex' ? 'codex' : undefined
+    const supportedAgentIds: LocalAgentCliId[] = ['codex', 'claude']
+    const agentCliId = typeof value.agentCliId === 'string' && supportedAgentIds.includes(value.agentCliId as LocalAgentCliId)
+      ? value.agentCliId as LocalAgentCliId
+      : undefined
     if ((profileId ? 1 : 0) + (agentCliId ? 1 : 0) !== 1 || (value.agentCliId !== undefined && !agentCliId)) throw new Error('请选择一个有效的模型或 Agent CLI')
     return service.createProject({
       rootPath: value.rootPath,

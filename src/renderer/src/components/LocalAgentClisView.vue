@@ -20,6 +20,12 @@ async function discover(): Promise<void> {
   }
 }
 
+function integrationDescription(integration: LocalAgentCli['integration']): string {
+  if (integration === 'codex-app-server') return '已接入 Codex App Server 会话协议。'
+  if (integration === 'claude-stream-json') return '已接入 Claude Code stream-json 会话协议。'
+  return '已发现 CLI。会话协议适配尚未接入。'
+}
+
 onMounted(() => { if (props.active) void discover() })
 watch(() => props.active, (active) => { if (active && !agents.value.length) void discover() })
 </script>
@@ -62,7 +68,7 @@ watch(() => props.active, (active) => { if (active && !agents.value.length) void
             <span v-else class="text-[11px] sb-text-faint">已发现，版本读取失败</span>
           </div>
           <code class="mt-1 block break-all text-[11px] sb-text-faint">{{ agent.executablePath }}</code>
-          <p class="mt-2 text-[11px] sb-text-faint">{{ agent.integration === 'codex-app-server' ? '已接入 Codex App Server 会话协议。' : '已发现 CLI。会话协议适配尚未接入。' }}</p>
+          <p class="mt-2 text-[11px] sb-text-faint">{{ integrationDescription(agent.integration) }}</p>
         </div>
       </div>
     </div>

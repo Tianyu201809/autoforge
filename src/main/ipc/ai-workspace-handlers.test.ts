@@ -65,9 +65,15 @@ test('accepts one local CLI selection and rejects conflicting runtimes', async (
   await invoke(IPC.AI_PROJECT_CREATE, {
     rootPath: 'C:/workspace', name: 'Codex project', language: 'javascript', agentCliId: 'codex'
   })
-  assert.deepEqual(calls, ['create:codex'])
+  await invoke(IPC.AI_PROJECT_CREATE, {
+    rootPath: 'C:/workspace-claude', name: 'Claude project', language: 'javascript', agentCliId: 'claude'
+  })
+  assert.deepEqual(calls, ['create:codex', 'create:claude'])
   assert.throws(() => invoke(IPC.AI_PROJECT_CREATE, {
     rootPath: 'C:/workspace', name: 'Mixed project', language: 'javascript', profileId: 'profile-1', agentCliId: 'codex'
+  }), /请选择一个有效的模型或 Agent CLI/)
+  assert.throws(() => invoke(IPC.AI_PROJECT_CREATE, {
+    rootPath: 'C:/workspace-other', name: 'Unintegrated project', language: 'javascript', agentCliId: 'gemini'
   }), /请选择一个有效的模型或 Agent CLI/)
 })
 

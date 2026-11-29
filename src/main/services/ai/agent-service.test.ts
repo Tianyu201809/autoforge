@@ -202,6 +202,32 @@ test('routes a Codex project through the local Agent runtime and persists its th
   assert.equal(events.some((event) => event.type === 'file_changes'), true)
 })
 
+test('routes a Claude Code project through the local Agent runtime without a model profile', async (t) => {
+  const received: Array<{ agentCliId: string; message: string }> = []
+  const { root, service, calls } = createHarness(async function* () {
+    yield { type: 'complete', finishReason: 'stop' }
+  }, {
+    localAgents: {
+      runTurn: async (input) => {
+        received.push({ agentCliId: input.agentCliId, message: input.message })
+        input.onThreadId('claude-session-1')
+        input.onDelta('Claude updated the script.')
+      },
+      closeProject: async () => undefined,
+      closeAll: async () => undefined
+    }
+  })
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const project = await service.createProject({ rootPath: root, name: 'Claude project', language: 'python', agentCliId: 'claude' })
+
+  const turn = await service.startTurn(project.id, 'Add a script')
+
+  assert.deepEqual(received, [{ agentCliId: 'claude', message: 'Add a script' }])
+  assert.deepEqual(calls, [])
+  assert.equal(turn.content, 'Claude updated the script.')
+  assert.equal(service.getProject(project.id)?.agentThreadId, 'claude-session-1')
+})
+
 test('manual import builds and imports without resolving a model', async (t) => {
   const manifest = JSON.stringify({ autoforge: '1.0', name: 'Demo', entry: 'index.mjs', language: 'javascript' }, null, 2)
   const order: string[] = []

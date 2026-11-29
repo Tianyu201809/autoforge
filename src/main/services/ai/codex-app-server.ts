@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { extname } from 'node:path'
 import type { LocalAgentCli } from '../../../shared/local-agent-cli-types'
+import { createClaudeCliAgent } from './claude-cli-agent'
 
 const MAX_PROTOCOL_LINE_BYTES = 1024 * 1024
 const REQUEST_TIMEOUT_MS = 20_000
@@ -285,7 +286,7 @@ function killWindowsProcessTree(processId: number): Promise<void> {
 
 export interface LocalAgentTurnInput {
   projectId: string
-  agentCliId: 'codex'
+  agentCliId: 'codex' | 'claude'
   rootPath: string
   threadId?: string
   message: string
@@ -342,7 +343,7 @@ export function createCodexAppServerFactory(options: CodexAppServerFactoryOption
     try {
       await active.session.runTurn(active.threadId, input.message, input.signal)
     } catch (error) {
-      active.session.close()
+      await active.session.close()
       sessions.delete(input.projectId)
       throw error
     }
@@ -371,9 +372,12 @@ export function createLocalAgentRuntime(options: {
   discover: () => Promise<LocalAgentCli[]>
   appVersion: string
   createFactory?: typeof createCodexAppServerFactory
+  createClaudeAgent?: typeof createClaudeCliAgent
 }): LocalAgentRuntime {
   const createFactory = options.createFactory ?? createCodexAppServerFactory
+  const createClaudeAgent = options.createClaudeAgent ?? createClaudeCliAgent
   let codexRuntime: ReturnType<typeof createCodexAppServerFactory> | null = null
+  const claudeAgents = new Map<string, ReturnType<typeof createClaudeCliAgent>>()
 
   async function getCodexRuntime(): Promise<ReturnType<typeof createCodexAppServerFactory>> {
     if (codexRuntime) return codexRuntime
@@ -384,16 +388,36 @@ export function createLocalAgentRuntime(options: {
   }
 
   async function runTurn(input: LocalAgentTurnInput): Promise<void> {
-    if (input.agentCliId !== 'codex') throw new Error('当前工作区还没有接入所选 Agent CLI')
-    await (await getCodexRuntime()).runTurn(input)
+    if (input.agentCliId === 'codex') {
+      await (await getCodexRuntime()).runTurn(input)
+      return
+    }
+    if (input.agentCliId === 'claude') {
+      let agent = claudeAgents.get(input.projectId)
+      if (!agent) {
+        const cli = (await options.discover()).find((candidate) => candidate.id === 'claude' && candidate.integration === 'claude-stream-json')
+        if (!cli) throw new Error('没有发现可用的 Claude Code CLI，请安装后重新扫描')
+        agent = createClaudeAgent({ executablePath: cli.executablePath, appVersion: options.appVersion })
+        claudeAgents.set(input.projectId, agent)
+      }
+      await agent.runTurn(input)
+      return
+    }
+    throw new Error('当前工作区还没有接入所选 Agent CLI')
   }
 
   async function closeProject(projectId: string): Promise<void> {
-    await codexRuntime?.closeProject(projectId)
+    const claudeAgent = claudeAgents.get(projectId)
+    claudeAgents.delete(projectId)
+    await Promise.all([claudeAgent?.closeProject(projectId), codexRuntime?.closeProject(projectId)])
   }
   async function closeAll(): Promise<void> {
-    await codexRuntime?.closeAll()
+    await Promise.all([
+      codexRuntime?.closeAll(),
+      ...[...claudeAgents].map(([projectId, agent]) => agent.closeProject(projectId))
+    ])
     codexRuntime = null
+    claudeAgents.clear()
   }
 
   return { runTurn, closeProject, closeAll }

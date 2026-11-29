@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { createCodexAppServerSession } from './codex-app-server'
+import { createCodexAppServerSession, createLocalAgentRuntime } from './codex-app-server'
 
 interface FakeProcess extends EventEmitter {
   stdin: { write: (line: string) => void }
@@ -116,4 +116,35 @@ test('uses PowerShell to launch a PowerShell shim and declines shell-script laun
   assert.deepEqual(invocation[1], ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', 'C:\\tools\\codex.ps1', 'app-server', '--stdio'])
   await session.close()
   assert.throws(() => createCodexAppServerSession({ executablePath: 'C:\\tools\\codex.cmd', cwd: 'C:\\project', version: '1.0.0' }), /启动器不支持/)
+})
+
+test('routes Claude projects to the installed CLI selected by discovery', async () => {
+  const received: string[] = []
+  const closedProjects: string[] = []
+  const runtime = createLocalAgentRuntime({
+    appVersion: '2.1.0',
+    discover: async () => [{
+      id: 'claude', name: 'Claude Code', command: 'claude', executablePath: 'C:\\tools\\claude.exe',
+      version: '2.1.332', integration: 'claude-stream-json'
+    }],
+    createClaudeAgent: ((options) => ({
+      runTurn: async (input) => {
+        received.push(`${options.executablePath}:${input.agentCliId}:${input.message}`)
+      },
+      closeProject: async (projectId: string) => { closedProjects.push(projectId) },
+      closeAll: async () => undefined
+    })) as never
+  })
+  const controller = new AbortController()
+
+  await runtime.runTurn({
+    projectId: 'claude-project', agentCliId: 'claude', rootPath: 'C:\\project', message: 'Check it',
+    signal: controller.signal, developerInstructions: '', onThreadId: () => undefined,
+    onDelta: () => undefined, onActivity: () => undefined, onFileChanges: () => undefined
+  })
+
+  assert.deepEqual(received, ['C:\\tools\\claude.exe:claude:Check it'])
+  await runtime.closeProject('claude-project')
+  await runtime.closeAll()
+  assert.deepEqual(closedProjects, ['claude-project'])
 })

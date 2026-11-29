@@ -65,3 +65,19 @@ test('prefers the native Codex executable over a PowerShell shim on Windows', as
   assert.equal(codex?.executablePath, nativePath)
   assert.equal(codex?.integration, 'codex-app-server')
 })
+
+test('marks a native Claude Code executable as compatible with stream-json sessions', async () => {
+  const claudePath = 'C:\\Users\\test\\AppData\\Roaming\\npm\\claude.exe'
+  const discovery = createLocalAgentCliDiscovery({
+    platform: 'win32',
+    env: { PATH: 'C:\\Users\\test\\AppData\\Roaming\\npm', LOCALAPPDATA: 'C:\\Users\\test\\AppData\\Local' },
+    homeDirectory: 'C:\\Users\\test',
+    exists: (path) => path === claudePath,
+    isExecutable: (path) => path === claudePath,
+    readVersion: async () => '2.1.332'
+  })
+
+  const clis = await discovery.discover()
+  assert.equal(clis[0]?.id, 'claude')
+  assert.equal(clis[0]?.integration, 'claude-stream-json')
+})

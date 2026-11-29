@@ -6,5 +6,5 @@ export interface LocalAgentCli {
   command: string
   executablePath: string
   version: string | null
-  integration: 'discovery-only' | 'codex-app-server'
+  integration: 'discovery-only' | 'codex-app-server' | 'claude-stream-json'
 }

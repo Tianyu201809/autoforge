@@ -2,6 +2,7 @@ import { computed, onScopeDispose, reactive, ref } from 'vue'
 import type { AiAgentEvent, AiProjectAttachment, AiAttachmentPreview, AiProject, AiProjectLanguage, AiProjectSummary, AiProjectTurn } from '../../../shared/ai-workspace-types'
 import type { LlmProfileView } from '../../../shared/ai-types'
 import type { LocalAgentCli } from '../../../shared/local-agent-cli-types'
+import type { LocalAgentCliId } from '../../../shared/local-agent-cli-types'
 
 type AiWorkspaceApi = Pick<Window['autoforge']['ai'],
   'pickProjectFolder' | 'listProjects' | 'getProject' | 'listProjectTurns' | 'createProject' | 'renameProject' |
@@ -220,7 +221,7 @@ export function useAiProjectWorkspace(
         name: input.name,
         language: input.language,
         rootPath: folder,
-        ...(input.agentCliId ? { agentCliId: input.agentCliId as 'codex' } : { profileId: input.profileId })
+        ...(input.agentCliId ? { agentCliId: input.agentCliId as LocalAgentCliId } : { profileId: input.profileId })
       })
       activeProject.value = project
       onActiveProjectChange(project.id)

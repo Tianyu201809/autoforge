@@ -5,10 +5,12 @@
 - [x] 新建设计规格并确定新旧运行时并存迁移方式。
 - [x] 实现本机 CLI 发现服务与基础测试。
 - [x] 增加 typed IPC、preload API 与设置页扫描列表。
-- [x] 验证最终完整单元测试、浏览器回归、lint 与构建。
+- [x] 验证 Codex 与 Claude 驱动的单元测试、浏览器回归、lint 与构建。
 - [x] 实现子进程会话生命周期抽象和 Codex workspace-write 权限说明。
 - [x] 接入 Codex App Server 原生协议，验证真实线程初始化、消息流与进程清理。
-- [ ] 为不支持 ACP 的 CLI 评估并实现公开原生协议驱动。
+- [x] 按官方 stream-json 协议实现 Claude Code 驱动、恢复和取消。
+- [x] 完成 CLI 事件、工具权限、项目关联和 UI 的模拟端到端回归。
+- [ ] 在安装 Claude Code 的环境中完成真实 CLI 往返和取消验证。
 - [x] 为项目增加运行时类型和 Agent ID 迁移，保护既有 profile 项目。
 - [x] 将项目创建、线程续接、取消接入 Codex 驱动与工作区 UI。
 - [x] 覆盖取消、线程持久化、子进程清理、差异通知和显式导入流程。
@@ -29,5 +31,7 @@
 - `npm run lint`
 - `npm run build`
 - `PLAYWRIGHT_BROWSERS_PATH=resources/browsers npm run test:ai-browser`（Windows PowerShell 中设置同名环境变量）
+
+本阶段单元测试共 282 项，其中 279 项通过、3 项跳过。浏览器测试 3 项通过，lint 无错误并保留仓库已有 24 条警告，构建通过。Claude CLI 当前未安装，因此 Claude 驱动以官方 CLI 协议类型和模拟进程验证，真实二进制往返仍待验证。
 
 真实 Codex CLI 冒烟测试在临时空项目中完成 `thread/start`、文本返回、关闭进程、`thread/resume` 与第二次文本往返，未创建文件，测试目录已清理。Codex 会话关闭时在 Windows 使用 `taskkill /T` 清理子进程树。浏览器测试需要将 Playwright 指向项目内 `resources/browsers`。

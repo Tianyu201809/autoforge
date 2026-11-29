@@ -1,7 +1,7 @@
 # 本机 Agent CLI 工作区设计
 
 **日期**：2026-11-29  
-**状态**：第一阶段进行中  
+**状态**：本机 Codex 已接入，Claude Code 驱动已实现并待真实 CLI 验证
 **范围**：Autoforge AI 项目工作区的 Agent 执行层
 
 ## 意图
@@ -79,6 +79,13 @@ Agent CLI 自己管理的登录凭据留在 CLI 的用户级认证存储中。Au
 - 真实 CLI 冒烟测试在临时空目录中返回 `READY`，没有创建项目文件。
 - 关闭并重启 App Server 后，`thread/resume` 能恢复同一线程并完成下一轮消息。
 
+## 当前第三阶段交付
+
+- 按 Claude Code CLI 官方 `--input-format stream-json` / `--output-format stream-json` 协议加入进程驱动，支持 `--resume` 线程续接、文本流、工具活动、文件持久化事件、取消和进程树清理。
+- Claude 会话固定使用 `acceptEdits` 权限模式，仅向模型开放 Read、Write、Edit、Glob、Grep 工具，并要求严格 MCP 配置。项目级 settings 不加载，用户级 CLI hooks 仍按用户的 Claude 配置运行。
+- 发现器仅把本机原生 Claude CLI 识别为可接入版本。用户可在新项目中选 Claude Code，项目线程 ID 和工作区状态复用 migration 010。
+- 当前电脑没有安装 Claude Code，因此对真实 CLI 的端到端往返尚未验证。驱动通过官方协议结构的模拟进程测试，真实安装后的首次会话仍需测试。
+
 ## 验收标准
 
 1. 设置页能扫描并列出受支持目录中识别到的 Agent CLI，显示绝对路径和版本状态。
@@ -96,3 +103,4 @@ Agent CLI 自己管理的登录凭据留在 CLI 的用户级认证存储中。Au
 - `src/renderer/src/components/LocalAgentClisView.vue`
 - `src/renderer/src/components/SettingsPanel.vue`
 - `src/shared/local-agent-cli-types.ts`
+- [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference)

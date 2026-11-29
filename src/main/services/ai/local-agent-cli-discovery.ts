@@ -140,15 +140,22 @@ export function createLocalAgentCliDiscovery(options: LocalAgentCliDiscoveryOpti
         ...agent,
         executablePath,
         version: await readVersion(executablePath, platform),
-        integration: agent.id === 'codex' && (platform !== 'win32' || extname(executablePath).toLowerCase() === '.exe')
-          ? 'codex-app-server' as const
-          : 'discovery-only' as const
+        integration: getIntegration(agent.id, executablePath, platform)
       }
     }))
     return discovered.filter((agent): agent is LocalAgentCli => agent !== null)
   }
 
   return { discover }
+}
+
+function getIntegration(id: LocalAgentCliId, executablePath: string, platform: NodeJS.Platform): LocalAgentCli['integration'] {
+  const extension = extname(executablePath).toLowerCase()
+  const nativeExecutable = platform !== 'win32' || extension === '.exe' || extension === ''
+  if (!nativeExecutable) return 'discovery-only'
+  if (id === 'codex') return 'codex-app-server'
+  if (id === 'claude') return 'claude-stream-json'
+  return 'discovery-only'
 }
 
 function safeDirectoryNames(path: string): string[] {
