@@ -1,7 +1,7 @@
 # 本机 Agent CLI 工作区设计
 
 **日期**：2026-11-29  
-**状态**：Codex、Claude Code 和 Gemini CLI 驱动已实现；Claude Code 与 Gemini CLI 待真实 CLI 验证
+**状态**：Codex、Claude Code 和 Gemini CLI 驱动已实现；AI 工作区已切换为本机 Agent CLI 独占模式
 **范围**：Autoforge AI 项目工作区的 Agent 执行层
 
 ## 意图
@@ -39,7 +39,7 @@ ACP 是首选的通用接入协议。CLI 未实现 ACP 时，只有在其维护�
 
 ### Project and session data
 
-项目记录需要保存运行时类型与 Agent ID。旧版项目保持 `managed-model-profile` 运行时，并保留原来的 profile 关联和消息历史。迁移不会自动改变已有项目使用的 Agent。
+项目记录保存 Agent ID。升级时删除旧模型 profile 关联字段和模型 API 凭据文件，保留项目、对话与附件历史。旧项目需要用户为其选择已接入的本机 Agent 后才能继续会话。迁移不会删除用户项目目录。
 
 新建项目时用户选择一个已发现且已接入的 Agent。会话表继续保存用户与助手轮次。协议专属 session ID 和续接元数据单独存为受版本约束的运行时状态，避免把进程协议字段混入通用 UI 消息。
 
@@ -51,7 +51,7 @@ Agent CLI 在独立子进程中以项目根目录为工作目录运行。工作�
 
 ### Credentials
 
-Agent CLI 自己管理的登录凭据留在 CLI 的用户级认证存储中。Autoforge 不读取或复制 CLI 凭据。现有模型 Profile、safeStorage 凭据和 Provider 运行时在迁移期间保留，作为旧项目兼容模式。
+Agent CLI 自己管理的登录凭据留在 CLI 的用户级认证存储中。Autoforge 不读取或复制 CLI 凭据。模型 Profile、safeStorage 模型凭据和远程 Provider 运行时已从应用中移除。Hub 与脚本环境变量凭据属于其他功能，继续独立保存。
 
 ## 分阶段迁移
 
@@ -60,7 +60,7 @@ Agent CLI 自己管理的登录凭据留在 CLI 的用户级认证存储中。Au
 3. **通用协议适配**：为支持 ACP 的 CLI 实现生命周期驱动，覆盖认证状态、模型选择、审批请求、流式文本、工具活动、取消和恢复。
 4. **专用 CLI 驱动**：按验证后的公开协议逐个接入非 ACP CLI。驱动能力以版本测试为准，不以产品名称猜测。
 5. **项目与设置迁移**：增加项目 Agent 关联，保留旧 profile 项目和会话。增加默认 Agent、CLI 路径覆盖与能力说明。
-6. **淘汰自建 Agent 路径**：所有受支持 CLI 的新建、续接、取消、退出、权限与项目导入流程通过测试后，再决定旧 Provider UI 的迁移和移除时点。
+6. **淘汰自建 Agent 路径**：所有受支持 CLI 的新建、续接、取消、退出、权限与项目导入流程通过测试后，移除模型配置 UI、远程 Provider、API Key IPC 与项目 profile 关联。
 
 ## 当前第一阶段交付
 

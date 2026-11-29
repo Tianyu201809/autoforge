@@ -14,13 +14,6 @@ const openProjectActionsId = ref<string | null>(null)
 const narrow = ref(false)
 const inspectorResizeCleanup = ref<(() => void) | null>(null)
 const { pushToast } = useToast()
-const currentProfile = computed(() => state.profiles.value.find((profile) => profile.id === state.activeProfileId.value))
-const activeAgentLabel = computed(() => {
-  if (state.activeProject.value?.agentCliId === 'codex') return 'Codex CLI'
-  if (state.activeProject.value?.agentCliId === 'claude') return 'Claude Code'
-  if (state.activeProject.value?.agentCliId === 'gemini') return 'Gemini CLI'
-  return currentProfile.value?.name ?? '选择模型'
-})
 const availableLocalAgents = computed(() => state.localAgentClis.value.filter((agent) => agent.integration !== 'discovery-only'))
 const selectedLocalAgent = computed(() => availableLocalAgents.value.find((agent) => agent.id === state.projectDraft.agentCliId))
 const conversation = computed(() => state.turns.value.filter((turn) => turn.role === 'user' || turn.content).map(turn => ({ ...turn, html: turn.role === 'assistant' ? renderAiMarkdown(turn.content) : '' })))
@@ -98,29 +91,24 @@ function folderName(path: string): string {
 async function startProject(): Promise<void> {
   const folder = await state.chooseProjectFolder()
   if (!folder) return
-  if (state.projectDraft.runtime === 'model' && !state.projectDraft.profileId && state.activeProfileId.value) {
-    state.projectDraft.profileId = state.activeProfileId.value
-  }
   state.creating.value = true
   if (!state.projectDraft.name.trim()) state.projectDraft.name = folderName(folder)
 }
 
 async function submitProject(): Promise<void> {
-  const useLocalAgent = state.projectDraft.runtime === 'agent-cli'
-  const profileId = state.projectDraft.profileId || state.activeProfileId.value
-  if (useLocalAgent && !selectedLocalAgent.value) {
+  if (!selectedLocalAgent.value) {
     state.error.value = '请先选择一个已接入的本机 Agent CLI'
-    return
-  }
-  if (!useLocalAgent && !profileId) {
-    state.error.value = '请先在设置中添加模型配置'
     return
   }
   await state.createProject({
     ...state.projectDraft,
-    profileId: useLocalAgent ? '' : profileId,
-    agentCliId: useLocalAgent ? selectedLocalAgent.value?.id ?? '' : ''
+    agentCliId: selectedLocalAgent.value.id
   })
+}
+
+function changeProjectAgent(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value as 'codex' | 'claude' | 'gemini'
+  void state.setProjectAgent(value)
 }
 
 async function renameProject(project: (typeof state.projects.value)[number]): Promise<void> {
@@ -281,19 +269,7 @@ async function confirmRemoveProject(project: (typeof state.projects.value)[numbe
               <option value="python">Python</option>
             </select>
           </label>
-          <label>Agent 来源
-            <select v-model="state.projectDraft.runtime">
-              <option value="model">Autoforge 模型配置</option>
-              <option value="agent-cli">本机 Agent CLI</option>
-            </select>
-          </label>
-          <label v-if="state.projectDraft.runtime === 'model'">模型
-            <select v-model="state.projectDraft.profileId" required>
-              <option value="" disabled>选择模型配置</option>
-              <option v-for="profile in state.profiles.value" :key="profile.id" :value="profile.id" :disabled="!profile.hasCredentials">{{ profile.name }} · {{ profile.model }}{{ profile.hasCredentials ? '' : '（未配置凭据）' }}</option>
-            </select>
-          </label>
-          <label v-else>本机 Agent
+          <label>本机 Agent
             <select v-model="state.projectDraft.agentCliId" required>
               <option value="" disabled>选择已接入的 CLI</option>
               <option v-for="agent in availableLocalAgents" :key="agent.id" :value="agent.id">
@@ -301,14 +277,13 @@ async function confirmRemoveProject(project: (typeof state.projects.value)[numbe
               </option>
             </select>
           </label>
-          <p v-if="state.projectDraft.runtime === 'model' && !state.profiles.value.some((profile) => profile.hasCredentials)" class="ai-project-warning"><CircleAlert :size="15" />请先添加并配置模型凭据。</p>
-          <p v-else-if="state.projectDraft.runtime === 'agent-cli' && !availableLocalAgents.length" class="ai-project-warning"><CircleAlert :size="15" />没有发现已接入的 Agent CLI。请检查“设置 → 本机 Agent”并重新扫描。</p>
+          <p v-if="!availableLocalAgents.length" class="ai-project-warning"><CircleAlert :size="15" />没有发现已接入的 Agent CLI。请检查“设置 → 本机 Agent”并重新扫描。</p>
           <p v-else-if="selectedLocalAgent?.id === 'codex'" class="ai-project-warning"><CircleAlert :size="15" />Codex 会在项目的 workspace-write 沙箱中运行工具并编辑文件。Autoforge 不会自动检查、导入或运行脚本，素材附件暂不可用。</p>
-          <p v-else-if="selectedLocalAgent?.id === 'claude'" class="ai-project-warning"><CircleAlert :size="15" />Claude Code 仅向模型开放文件工具并使用 acceptEdits 模式。CLI 用户级 hooks 仍按本机配置执行。Autoforge 不会自动检查、导入或运行脚本，素材附件暂不可用。</p>
+          <p v-else-if="selectedLocalAgent?.id === 'claude'" class="ai-project-warning"><CircleAlert :size="15" />Claude Code 会话仅开放文件工具并使用 acceptEdits 模式。CLI 用户级 hooks 仍按本机配置执行。Autoforge 不会自动检查、导入或运行脚本，素材附件暂不可用。</p>
           <p v-else-if="selectedLocalAgent?.id === 'gemini'" class="ai-project-warning"><CircleAlert :size="15" />Gemini CLI 通过 ACP 访问项目文件，Autoforge 负责限制读写范围。终端能力未开放，素材附件暂不可用。</p>
           <div class="ai-create-actions">
             <button type="button" class="ai-button-secondary" @click="state.creating.value = false">取消</button>
-            <button type="submit" class="ai-button-primary" :disabled="state.projectDraft.runtime === 'model' ? !state.profiles.value.some((profile) => profile.hasCredentials) : !availableLocalAgents.some((agent) => agent.id === state.projectDraft.agentCliId)">创建项目</button>
+            <button type="submit" class="ai-button-primary" :disabled="!availableLocalAgents.some((agent) => agent.id === state.projectDraft.agentCliId)">创建项目</button>
           </div>
         </form>
       </div>
@@ -369,7 +344,7 @@ async function confirmRemoveProject(project: (typeof state.projects.value)[numbe
               @keydown.meta.enter.prevent="state.sendMessage()"
             />
             <div class="ai-composer-footer">
-              <div class="ai-composer-tools"><button type="button" class="ai-add-attachment" aria-label="添加素材" :title="state.activeProject.value.agentCliId ? '本机 Agent 项目暂不支持素材附件' : '添加图片或 UTF-8 文本素材（最多 8 个）'" :disabled="state.activeProject.value.agentCliId || state.busy.value || state.attaching.value" @click="state.addAttachments()"><LoaderCircle v-if="state.attaching.value" class="ai-spin" :size="16" /><Paperclip v-else :size="16" /></button><span class="ai-model-label"><span>{{ activeAgentLabel }}</span><ChevronDown :size="13" /></span></div>
+              <div class="ai-composer-tools"><label class="ai-agent-label"><span class="sr-only">项目 Agent</span><select :value="state.activeProject.value.agentCliId ?? ''" aria-label="项目 Agent" @change="changeProjectAgent"><option value="" disabled>选择 Agent</option><option v-for="agent in availableLocalAgents" :key="agent.id" :value="agent.id">{{ agent.name }}</option></select><ChevronDown :size="13" /></label></div>
               <button v-if="state.busy.value" type="button" class="ai-send-button ai-stop-button" title="停止生成" aria-label="停止生成" @click="state.cancelTurn()"><Square :size="14" /></button>
               <button v-else type="submit" class="ai-send-button" title="发送消息" aria-label="发送消息" :disabled="state.attaching.value || (!state.prompt.value.trim() && !state.pendingAttachments.value.length)"><Send :size="15" /></button>
             </div>
@@ -482,8 +457,9 @@ async function confirmRemoveProject(project: (typeof state.projects.value)[numbe
 .ai-composer textarea { width: 100%; min-height: 55px; max-height: 220px; resize: vertical; border: 0; outline: 0; background: transparent; color: var(--sb-text-primary); font: inherit; font-size: 13px; line-height: 1.55; }
 .ai-composer textarea::placeholder { color: var(--sb-text-faint); }
 .ai-composer-footer { display: flex; align-items: center; justify-content: space-between; padding-top: 7px; }
-.ai-model-label { display: inline-flex; align-items: center; gap: 5px; max-width: 75%; color: var(--sb-text-muted); font-size: 11px; }
-.ai-model-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-agent-label { display: inline-flex; align-items: center; gap: 5px; max-width: 75%; color: var(--sb-text-muted); font-size: 11px; }
+.ai-agent-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-agent-label select { max-width: 180px; appearance: none; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .ai-send-button { display: grid; width: 30px; height: 30px; place-items: center; border: 0; border-radius: 6px; background: var(--sb-accent-solid); color: var(--sb-accent-contrast, white); cursor: pointer; }
 .ai-send-button:disabled { opacity: .45; cursor: default; }
 .ai-stop-button { background: var(--sb-bg-inset); color: var(--sb-text-primary); }

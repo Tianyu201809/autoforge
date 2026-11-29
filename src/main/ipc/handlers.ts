@@ -1,6 +1,6 @@
 import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
 import { createHash, randomBytes } from 'crypto'
-import { existsSync, statSync, writeFileSync } from 'fs'
+import { existsSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'node:path'
 import { IPC } from '../../shared/ipc-channels'
 import { appEnv } from '../../shared/app-env'
@@ -26,14 +26,6 @@ import { scriptRegistry } from '../services/script-registry'
 import { scriptStore } from '../services/script-store'
 import { scriptWorkspace } from '../services/script-workspace'
 import { createHubCredentialStore } from '../services/hub-credential-store'
-import { createModelCredentialStore } from '../services/ai/model-credential-store'
-import { createModelProfileService } from '../services/ai/model-profile-service'
-import { createOpenAiProvider } from '../services/ai/openai-provider'
-import { createOpenAiCompatibleProvider } from '../services/ai/openai-compatible-provider'
-import { createAnthropicProvider } from '../services/ai/anthropic-provider'
-import { createGeminiProvider } from '../services/ai/gemini-provider'
-import { OPENAI_COMPATIBLE_PRESETS } from '../services/ai/provider-presets'
-import { registerModelProfileIpcHandlers } from '../services/ai/model-profile-ipc'
 import { createProjectAttachmentStore } from '../services/ai/project-attachment-store'
 import { createAgentService } from '../services/ai/agent-service'
 import { createLocalAgentCliDiscovery } from '../services/ai/local-agent-cli-discovery'
@@ -102,23 +94,8 @@ export function registerIpcHandlers(
     request: (url, init) => fetch(url, init),
     install: installScriptFromHubZip
   })
-  const modelCredentialStore = createModelCredentialStore()
-  const modelProfileService = createModelProfileService({
-    load: () => {
-      const config = scriptStore.getConfig()
-      return { profiles: config.llmProfiles ?? [], activeProfileId: config.activeLlmProfileId }
-    },
-    save: (state) => {
-      scriptStore.setConfig({ llmProfiles: state.profiles, activeLlmProfileId: state.activeProfileId })
-    },
-    credentials: modelCredentialStore,
-    providers: {
-      openai: createOpenAiProvider({ request: (url, init) => fetch(url, init) }),
-      anthropic: createAnthropicProvider({ request: (url, init) => fetch(url, init) }),
-      gemini: createGeminiProvider({ request: (url, init) => fetch(url, init) }),
-      'openai-compatible': createOpenAiCompatibleProvider({ request: (url, init) => fetch(url, init) })
-    }
-  })
+  scriptStore.setConfig({})
+  rmSync(join(getAppUserDataPath(), 'ai-model-credentials.json'), { force: true })
   const aiWorkspaceRepository = new AiWorkspaceRepository(getDb())
   const localAgentCliDiscovery = createLocalAgentCliDiscovery()
   const localAgentRuntime = createLocalAgentRuntime({
@@ -136,7 +113,6 @@ export function registerIpcHandlers(
   const aiAgentService = createAgentService({
     repository: aiWorkspaceRepository,
     attachments: createProjectAttachmentStore(join(getAppUserDataPath(), 'ai-project-attachments')),
-    profiles: modelProfileService,
     workspace: aiProjectWorkspace,
     checks: projectChecks,
     registry: scriptRegistry,
@@ -171,11 +147,6 @@ export function registerIpcHandlers(
     await shell.openExternal(url.toString())
   })
   ipcMain.handle(IPC.HUB_CANCEL_AUTHORIZATION, () => { pendingAuthorization = null })
-  registerModelProfileIpcHandlers(
-    (channel, handler) => ipcMain.handle(channel, (event, ...args) => handler(event, ...args)),
-    modelProfileService,
-    OPENAI_COMPATIBLE_PRESETS
-  )
   registerAiWorkspaceIpcHandlers(
     (channel, handler) => ipcMain.handle(channel, (event, ...args) => handler(event, ...args)),
     aiAgentService,

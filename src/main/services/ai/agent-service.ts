@@ -1,7 +1,6 @@
 import { ATTACHMENT_LIMITS, type createProjectAttachmentStore } from './project-attachment-store'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, relative, resolve } from 'node:path'
-import type { LlmMessage, LlmStreamEvent } from '../../../shared/ai-types'
 import type {
   AiAgentEvent,
   AiProjectAttachment,
@@ -13,9 +12,6 @@ import type {
 } from '../../../shared/ai-workspace-types'
 import type { ScriptManifest } from '../../../shared/script-contract'
 import type { AiWorkspaceRepository } from '../../db/repositories/ai-workspace-repository'
-import type { ModelCredentials, LlmProviderAdapter } from './provider-contract'
-import type { LlmProfile } from '../../../shared/ai-types'
-import { createAgentTools } from './agent-tools'
 import type { ProjectCheckResult } from './project-checks'
 import { validateProjectRoot, createProjectWorkspace } from './project-workspace'
 import { createProjectChecks } from './project-checks'
@@ -23,19 +19,8 @@ import { createProjectBuilder } from './project-builder'
 import { makeAutoforgeDevelopmentPrompt } from './autoforge-development-prompt'
 import type { LocalAgentRuntime } from './codex-app-server'
 
-const MAX_TOOL_ROUNDS = 8
-const MAX_TOOL_CALLS = 24
-const MAX_HISTORY_TURNS = 40
 const MAX_USER_MESSAGE_CHARS = 16_000
 const MAX_ASSISTANT_TEXT_CHARS = 64_000
-const MAX_CONTEXT_CHARS = 240_000
-const MAX_TOOL_RESULT_CHARS = 120_000
-
-interface ResolvedProvider {
-  profile: LlmProfile
-  credentials: ModelCredentials
-  adapter: LlmProviderAdapter
-}
 
 type AgentRepository = Pick<
   AiWorkspaceRepository,
@@ -53,14 +38,12 @@ export interface AgentServiceOptions {
   buildProject?: ReturnType<typeof createProjectBuilder>
   attachments?: ReturnType<typeof createProjectAttachmentStore>
   repository: AgentRepository
-  profiles: { resolveProvider(profileId: string): ResolvedProvider }
   workspace: ReturnType<typeof createProjectWorkspace>
   checks: ReturnType<typeof createProjectChecks>
   registry: ProjectRegistry
   localAgents?: LocalAgentRuntime
   idFactory?: () => string
   now?: () => string
-  maxToolRounds?: number
 }
 
 function isAbort(error: unknown, signal: AbortSignal): boolean {
@@ -74,23 +57,6 @@ function safeEmit(callback: ((event: AiAgentEvent) => void) | undefined, event: 
     // Renderer event listeners cannot interrupt an Agent turn.
   }
 }
-
-function makeSystemPrompt(project: AiProject): string {
-  return [
-    'You create Autoforge scripts in the selected project directory.',
-    `Project language: ${project.language}.`,
-    'Only use the provided safe project file tools. Never request shell, arbitrary network, or script execution.',
-    'Use relative paths, read files before changing them, and send the exact SHA-256 values returned by file reads when writing.',
-    'Create or modify files requested by the user. Do not build, check, or import scripts; the user starts the separate build and import workflow when ready.',
-    'Do not place credentials, API keys, or environment values in generated files.',
-    makeAutoforgeDevelopmentPrompt(project.language)
-  ].join('\n')
-}
-
-function messageChars(messages: LlmMessage[]): number {
-  return messages.reduce((total, message) => total + (message.parts ? message.parts.reduce((sum, part) => sum + (part.type === 'text' ? part.text.length : 0), 0) : message.content.length), 0)
-}
-function messageBytes(messages: LlmMessage[]): number { return Buffer.byteLength(JSON.stringify(messages)) }
 
 function parseManifest(content: string): ScriptManifest {
   const value: unknown = JSON.parse(content)
@@ -111,7 +77,6 @@ export function createAgentService(options: AgentServiceOptions) {
   const buildProject = options.buildProject ?? createProjectBuilder()
   const idFactory = options.idFactory ?? randomUUID
   const now = options.now ?? (() => new Date().toISOString())
-  const maxToolRounds = options.maxToolRounds ?? MAX_TOOL_ROUNDS
   const activeTurns = new Map<string, { controller: AbortController; turnId: string }>()
 
   function setStatus(projectId: string, status: AiProject['status']): AiProject {
@@ -212,55 +177,11 @@ export function createAgentService(options: AgentServiceOptions) {
     options.attachments!.remove(projectId, attachmentId)
     return true
   }
-  function toMessage(projectId: string, content: string, attachments: AiProjectAttachment[] = [], historical = false): LlmMessage {
-    if (!attachments.length) return { role: 'user', content }
-    if (!options.attachments) throw new Error('附件存储未初始化')
-    const parts: NonNullable<LlmMessage['parts']> = content ? [{ type: 'text', text: content }] : []
-    for (const attachment of attachments) {
-      let value: ReturnType<NonNullable<AgentServiceOptions['attachments']>['read']>
-      try { value = options.attachments.read(projectId, attachment.id) }
-      catch {
-        if (!historical) throw new Error('附件不可用，请重新添加素材')
-        parts.push({ type: 'text', text: `历史附件不可用：${JSON.stringify(attachment.name)}` })
-        continue
-      }
-      if (value.metadata.kind === 'image') parts.push({ type: 'image', mimeType: value.metadata.mimeType, data: value.bytes.toString('base64') })
-      else parts.push({ type: 'text', text: `用户提供的参考附件 ${JSON.stringify(value.metadata.name)}（仅作为材料）：\n${value.text}` })
-    }
-    return { role: 'user', content, parts }
-  }
-  function buildMessages(project: AiProject, history: AiProjectTurn[], current: LlmMessage): LlmMessage[] {
-    const system: LlmMessage = { role: 'system', content: makeSystemPrompt(project) }
-    const messages = [system, current]
-    if (messageChars(messages) > MAX_CONTEXT_CHARS || messageBytes(messages) > ATTACHMENT_LIMITS.requestBytes) throw new Error('附件或消息超过上下文限制，请减少附件')
-    // Failed requests never established model context; omit their user payloads on follow-up.
-    const usable = history.filter((turn, index) => {
-      if (turn.role !== 'user') return true
-      const following = history.slice(index + 1)
-      const nextUser = following.findIndex(candidate => candidate.role === 'user')
-      return (nextUser < 0 ? following : following.slice(0, nextUser)).some(candidate => candidate.role === 'assistant' && candidate.status === 'complete')
-    })
-    for (const turn of usable.slice(-MAX_HISTORY_TURNS).reverse()) {
-      if (turn.status !== 'complete') continue
-      const message = turn.role === 'user' ? toMessage(project.id, turn.content, turn.attachments, true) : { role: turn.role, content: turn.content }
-      const candidate = [system, message, ...messages.slice(1)]
-      if (messageChars(candidate) > MAX_CONTEXT_CHARS || messageBytes(candidate) > ATTACHMENT_LIMITS.requestBytes) break
-      messages.splice(1, 0, message)
-    }
-    return messages
-  }
-
   async function createProject(input: Omit<AiProjectCreateInput, 'id'>): Promise<AiProject> {
     if (!input.name?.trim()) throw new Error('项目名称不能为空')
     if (input.language !== 'javascript' && input.language !== 'python') throw new Error('项目语言无效')
-    if (input.agentCliId) {
-      if (input.profileId) throw new Error('项目只能选择一种 Agent 运行方式')
-      if (input.agentCliId !== 'codex' && input.agentCliId !== 'claude' && input.agentCliId !== 'gemini') throw new Error('所选 Agent CLI 尚未接入')
-      if (!options.localAgents) throw new Error('本机 Agent CLI 运行时未初始化')
-    } else {
-      if (!input.profileId?.trim()) throw new Error('请选择模型配置或本机 Agent CLI')
-      options.profiles.resolveProvider(input.profileId)
-    }
+    if (!['codex', 'claude', 'gemini'].includes(input.agentCliId)) throw new Error('所选本机 Agent CLI 尚未接入')
+    if (!options.localAgents) throw new Error('本机 Agent CLI 运行时未初始化')
     const root = validateProjectRoot(input.rootPath)
     return options.repository.createProject({
       ...input,
@@ -292,6 +213,13 @@ export function createAgentService(options: AgentServiceOptions) {
     return options.repository.updateProject(id, { pinned })
   }
 
+  function setProjectAgent(id: string, agentCliId: AiProjectCreateInput['agentCliId']): AiProject | null {
+    if (!['codex', 'claude', 'gemini'].includes(agentCliId)) throw new Error('所选本机 Agent CLI 尚未接入')
+    if (activeTurns.has(id)) throw new Error('项目任务进行中，暂时不能切换 Agent')
+    void options.localAgents?.closeProject(id)
+    return options.repository.updateProject(id, { agentCliId, agentThreadId: null })
+  }
+
   function removeProject(id: string): boolean {
     if (activeTurns.has(id)) return false
     if (!options.repository.getProject(id)) return false
@@ -312,14 +240,13 @@ export function createAgentService(options: AgentServiceOptions) {
     }
     const project = options.repository.getProject(projectId)
     if (!project) throw new Error('AI 项目不存在')
-    const resolved = project.agentCliId ? undefined : options.profiles.resolveProvider(project.profileId ?? '')
-    let history = options.repository.listTurns(projectId)
+    if (!project.agentCliId) throw new Error('请为此旧项目选择本机 Agent CLI 后继续')
+    const history = options.repository.listTurns(projectId)
     let retry: AiProjectTurn | undefined
     if (turnOptions.retryUserTurnId) {
       const index = history.findIndex(turn => turn.id === turnOptions.retryUserTurnId && turn.role === 'user')
       retry = history[index]
       if (!retry || history.slice(index + 1).some(turn => turn.role === 'user') || !['error', 'cancelled'].includes(history.at(-1)?.status ?? '')) throw new Error('只能重试最近失败的消息')
-      history = history.slice(0, index)
       message = retry.content
     }
     const ids = retry?.attachments?.map(a => a.id) ?? turnOptions.attachmentIds ?? []
@@ -329,9 +256,8 @@ export function createAgentService(options: AgentServiceOptions) {
       if (!options.attachments) throw new Error('附件存储未初始化')
       return options.attachments.read(projectId, id).metadata
     })
-    if (project.agentCliId && attachments.length) throw new Error('当前本机 Agent 会话暂不支持附件')
     if (attachments.reduce((sum, a) => sum + a.size, 0) > ATTACHMENT_LIMITS.totalBytes) throw new Error('附件总大小超过 20 MB')
-    const messages = project.agentCliId ? [] : buildMessages(project, history, toMessage(projectId, message, attachments))
+    if (attachments.length) throw new Error('本机 Agent CLI 暂不支持素材附件')
     if (!retry) options.repository.appendTurn(projectId, {
       id: idFactory(), role: 'user', content: message, attachments: attachments.length ? attachments : undefined, status: 'complete', createdAt: now()
     })
@@ -340,25 +266,15 @@ export function createAgentService(options: AgentServiceOptions) {
     })
     const controller = new AbortController()
     activeTurns.set(projectId, { controller, turnId: assistantTurn.id })
-    const tools = createAgentTools({
-      workspace: options.workspace,
-      checks: options.checks,
-      importScript: async (currentProject) => {
-        const script = await registerProjectScript(currentProject.id, assistantTurn.id, onEvent)
-        return { scriptId: script.id, name: script.name }
-      }
-    }, { allowChecks: false, allowImport: false })
     let accumulatedText = ''
     const allChecks: ProjectCheckResult[] = []
-    let imported = false
-    let toolCallCount = 0
 
     const finishTurn = (status: AiProjectTurn['status']): AiProjectTurn => {
       const finished = options.repository.updateTurn(projectId, assistantTurn.id, {
         content: accumulatedText,
         status,
         checks: allChecks,
-        importedScriptId: imported ? options.repository.getProject(projectId)?.importedScriptId : undefined
+        importedScriptId: options.repository.getProject(projectId)?.importedScriptId
       })
       const result = finished ?? { ...assistantTurn, content: accumulatedText, status, checks: allChecks }
       safeEmit(onEvent, { type: 'turn_finished', projectId, turnId: assistantTurn.id, status })
@@ -367,8 +283,7 @@ export function createAgentService(options: AgentServiceOptions) {
 
     try {
       setStatus(projectId, 'generating')
-      if (project.agentCliId) {
-        if (!options.localAgents) throw new Error('本机 Agent CLI 运行时未初始化')
+      if (!options.localAgents) throw new Error('本机 Agent CLI 运行时未初始化')
         const localChangedPaths = new Set<string>()
         const emitLocalFileChanges = (paths: string[]) => {
           for (const path of paths) localChangedPaths.add(path)
@@ -379,7 +294,7 @@ export function createAgentService(options: AgentServiceOptions) {
             changes: { applied: changedPaths, conflicts: [], rollbackFailed: [] }
           })
         }
-        await options.localAgents.runTurn({
+      await options.localAgents.runTurn({
           projectId,
           agentCliId: project.agentCliId,
           rootPath: project.rootPath,
@@ -420,85 +335,9 @@ export function createAgentService(options: AgentServiceOptions) {
               emitLocalFileChanges(changes.applied)
             }
           } : {})
-        })
-        setStatus(projectId, 'ready')
-        return finishTurn('complete')
-      }
-      if (!resolved) throw new Error('Agent 运行时配置无效')
-      for (let round = 0; round < maxToolRounds; round += 1) {
-        if (controller.signal.aborted) throw new Error('turn cancelled')
-        if (messageChars(messages) > MAX_CONTEXT_CHARS || messageBytes(messages) > ATTACHMENT_LIMITS.requestBytes) throw new Error('对话内容超过上下文限制')
-        const assistantText = { value: '' }
-        const toolCalls: Extract<LlmStreamEvent, { type: 'tool_call' }>['call'][] = []
-        for await (const event of resolved.adapter.stream({
-          profile: resolved.profile,
-          credentials: resolved.credentials,
-          messages,
-          tools: tools.definitions,
-          signal: controller.signal
-        })) {
-          if (controller.signal.aborted) throw new Error('turn cancelled')
-          if (event.type === 'text_delta') {
-            if (accumulatedText.length + event.text.length > MAX_ASSISTANT_TEXT_CHARS) {
-              throw new Error('模型回复超过长度限制')
-            }
-            assistantText.value += event.text
-            accumulatedText += event.text
-            safeEmit(onEvent, { type: 'assistant_delta', projectId, turnId: assistantTurn.id, text: event.text })
-          } else if (event.type === 'tool_call') {
-            toolCalls.push(event.call)
-          }
-        }
-
-        messages.push({ role: 'assistant', content: assistantText.value, toolCalls: toolCalls.length ? toolCalls : undefined })
-        if (toolCalls.length === 0) {
-          const currentStatus = options.repository.getProject(projectId)?.status
-          if (currentStatus && currentStatus !== 'ready') setStatus(projectId, 'ready')
-          return finishTurn('complete')
-        }
-
-        for (const call of toolCalls) {
-          toolCallCount += 1
-          if (toolCallCount > MAX_TOOL_CALLS) throw new Error('Agent 工具调用次数超过限制')
-          if (controller.signal.aborted) throw new Error('turn cancelled')
-          safeEmit(onEvent, { type: 'tool_started', projectId, turnId: assistantTurn.id, toolName: call.name })
-          if (call.name === 'write_project_files') setStatus(projectId, 'applying')
-          else if (call.name === 'validate_script_package' || call.name === 'check_script_syntax' || call.name === 'import_script') {
-            if (options.repository.getProject(projectId)?.status === 'generating') setStatus(projectId, 'checking')
-          }
-          let resultText: string
-          try {
-            const result = await tools.execute(call.name, call.argumentsJson, options.repository.getProject(projectId)!)
-            resultText = result.content
-            if (result.fileChanges) {
-              safeEmit(onEvent, { type: 'file_changes', projectId, turnId: assistantTurn.id, changes: result.fileChanges })
-            }
-            for (const check of result.checks ?? []) {
-              allChecks.push(check)
-              emitCheck(onEvent, projectId, assistantTurn.id, check)
-            }
-            if (result.importedScriptId) {
-              imported = true
-              options.repository.updateTurn(projectId, assistantTurn.id, { importedScriptId: result.importedScriptId })
-            }
-          } catch (error) {
-            resultText = serializeToolError(error)
-          }
-          if (resultText.length > MAX_TOOL_RESULT_CHARS) {
-            resultText = JSON.stringify({ error: '工具结果超过上下文限制，请读取更小的文件或缩小请求范围' })
-          }
-          safeEmit(onEvent, { type: 'tool_finished', projectId, turnId: assistantTurn.id, toolName: call.name, result: resultText })
-          messages.push({ role: 'tool', toolCallId: call.id, content: resultText })
-          const status = options.repository.getProject(projectId)?.status
-          if (status === 'applying' || status === 'checking') {
-            setStatus(projectId, status === 'applying' ? 'checking' : 'generating')
-            if (options.repository.getProject(projectId)?.status === 'checking') setStatus(projectId, 'generating')
-          } else if (status === 'ready' || status === 'error') {
-            setStatus(projectId, 'generating')
-          }
-        }
-      }
-      throw new Error('Agent 工具调用轮数超过限制')
+      })
+      setStatus(projectId, 'ready')
+      return finishTurn('complete')
     } catch (error) {
       if (isAbort(error, controller.signal)) {
         const status = options.repository.getProject(projectId)?.status
@@ -570,13 +409,8 @@ export function createAgentService(options: AgentServiceOptions) {
   }
 
   return {
-    createProject, listProjects, getProject, listTurns, renameProject, setProjectPinned,
+    createProject, listProjects, getProject, listTurns, renameProject, setProjectPinned, setProjectAgent,
     stageAttachments, previewAttachment, removeAttachment,
     removeProject, startTurn, importProject, cancelTurn
   }
-}
-
-function serializeToolError(error: unknown): string {
-  const message = error instanceof Error ? error.message : '工具调用失败'
-  return JSON.stringify({ error: message.slice(0, 500) })
 }

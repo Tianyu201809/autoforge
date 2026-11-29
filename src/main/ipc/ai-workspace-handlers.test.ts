@@ -12,7 +12,7 @@ function harness() {
   const calls: string[] = []
   const exports: AiProjectConversationExport[] = []
   const project: AiProject = {
-    id: 'project-1', name: 'Demo', rootPath: 'C:/workspace', language: 'javascript', profileId: 'profile-1',
+    id: 'project-1', name: 'Demo', rootPath: 'C:/workspace', language: 'javascript', agentCliId: 'codex',
     pinned: false, status: 'ready', createdAt: '2026-11-22T00:00:00.000Z', updatedAt: '2026-11-22T00:00:00.000Z'
   }
   const service = {
@@ -22,11 +22,12 @@ function harness() {
     listProjects: () => [],
     getProject: () => project,
     listTurns: () => [{ id: 'turn-1', projectId: project.id, role: 'user' as const, content: 'saved prompt', status: 'complete' as const, createdAt: '2026-11-22T00:00:00.000Z' }],
-    createProject: async (input: { profileId?: string; agentCliId?: 'codex' }) => {
-      calls.push(`create:${input.agentCliId ?? input.profileId}`)
+    createProject: async (input: { agentCliId: 'codex' | 'claude' | 'gemini' }) => {
+      calls.push(`create:${input.agentCliId}`)
       return { ...project, ...input }
     },
     renameProject: (_id: string, name: string) => ({ ...project, name }),
+    setProjectAgent: (_id: string, agentCliId: 'codex' | 'claude' | 'gemini') => ({ ...project, agentCliId }),
     setProjectPinned: (_id: string, pinned: boolean) => ({ ...project, pinned }),
     removeProject: () => true,
     startTurn: async (_id: string, _message: string, onEvent: (event: AiAgentEvent) => void) => {
@@ -60,7 +61,7 @@ test('rejects malformed project payloads at the IPC boundary', async () => {
   assert.throws(() => invoke(IPC.AI_PROJECT_CREATE, { rootPath: 12 }), /项目输入无效/)
 })
 
-test('accepts one local CLI selection and rejects conflicting runtimes', async () => {
+test('requires one supported local Agent CLI selection', async () => {
   const { invoke, calls } = harness()
   await invoke(IPC.AI_PROJECT_CREATE, {
     rootPath: 'C:/workspace', name: 'Codex project', language: 'javascript', agentCliId: 'codex'
@@ -73,11 +74,14 @@ test('accepts one local CLI selection and rejects conflicting runtimes', async (
   })
   assert.deepEqual(calls, ['create:codex', 'create:claude', 'create:gemini'])
   assert.throws(() => invoke(IPC.AI_PROJECT_CREATE, {
-    rootPath: 'C:/workspace', name: 'Mixed project', language: 'javascript', profileId: 'profile-1', agentCliId: 'codex'
-  }), /请选择一个有效的模型或 Agent CLI/)
+    rootPath: 'C:/workspace', name: 'Missing agent', language: 'javascript'
+  }), /请选择一个有效的本机 Agent CLI/)
   assert.throws(() => invoke(IPC.AI_PROJECT_CREATE, {
     rootPath: 'C:/workspace-other', name: 'Unintegrated project', language: 'javascript', agentCliId: 'amp'
-  }), /请选择一个有效的模型或 Agent CLI/)
+  }), /请选择一个有效的本机 Agent CLI/)
+  assert.throws(() => invoke(IPC.AI_PROJECT_CREATE, {
+    rootPath: 'C:/workspace-other', name: 'Legacy config', language: 'javascript', profileId: 'profile-1', agentCliId: 'codex'
+  }), /项目输入无效/)
 })
 
 test('routes Agent events to the renderer that started the turn', async () => {
@@ -124,6 +128,13 @@ test('validates and routes project rename and pin operations', () => {
   assert.equal((invoke(IPC.AI_PROJECT_SET_PINNED, 'project-1', true) as AiProject).pinned, true)
   assert.throws(() => invoke(IPC.AI_PROJECT_RENAME, 'project-1', '  '), /项目名称/)
   assert.throws(() => invoke(IPC.AI_PROJECT_SET_PINNED, 'project-1', 'yes'), /置顶状态/)
+})
+
+test('routes local Agent changes for existing projects', () => {
+  const { invoke } = harness()
+  const updated = invoke(IPC.AI_PROJECT_SET_AGENT, 'project-1', 'claude') as AiProject
+  assert.equal(updated.agentCliId, 'claude')
+  assert.throws(() => invoke(IPC.AI_PROJECT_SET_AGENT, 'project-1', 'aider'), /请选择一个有效的本机 Agent CLI/)
 })
 
 test('exports the project and its turns through the save-dialog callback', async () => {

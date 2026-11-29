@@ -55,11 +55,10 @@ test('imports a project, updates it in place, and restores the prior script afte
   const imported = registry.importFromPath(source)
   const projects = new AiWorkspaceRepository(database)
   const project = projects.createProject({
-    id: 'project-reimport', name: 'Demo', rootPath: source, language: 'javascript', profileId: 'offline', importedScriptId: 'deleted-script'
+    id: 'project-reimport', name: 'Demo', rootPath: source, language: 'javascript', agentCliId: 'codex', importedScriptId: 'deleted-script'
   })
   const agent = createAgentService({
     repository: projects,
-    profiles: { resolveProvider: () => { throw new Error('Import must not call AI') } },
     workspace: createProjectWorkspace(id => projects.getProject(id)?.rootPath ?? null),
     checks,
     registry

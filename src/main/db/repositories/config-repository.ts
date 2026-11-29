@@ -13,12 +13,16 @@ export class ConfigRepository {
       | undefined
     if (!row) return { ...DEFAULT_CONFIG }
     const parsed = fromJson<Partial<AppConfig>>(row.config, {})
+    const { llmProfiles: _legacyProfiles, activeLlmProfileId: _legacyActiveProfile, ...supportedConfig } = parsed as Partial<AppConfig> & {
+      llmProfiles?: unknown
+      activeLlmProfileId?: unknown
+    }
     return {
       ...DEFAULT_CONFIG,
-      ...parsed,
-      hub: { ...DEFAULT_CONFIG.hub, ...parsed.hub },
-      browser: { ...DEFAULT_CONFIG.browser, ...parsed.browser },
-      window: parsed.window
+      ...supportedConfig,
+      hub: { ...DEFAULT_CONFIG.hub, ...supportedConfig.hub },
+      browser: { ...DEFAULT_CONFIG.browser, ...supportedConfig.browser },
+      window: supportedConfig.window
     }
   }
 

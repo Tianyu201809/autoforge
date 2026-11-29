@@ -2,17 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { effectScope } from 'vue'
 import type { AiAgentEvent, AiProjectCreateInput, AiProject, AiProjectSummary, AiProjectTurn } from '../../../shared/ai-workspace-types'
-import type { LlmProfileListResult, LlmProfileView } from '../../../shared/ai-types'
 import { useAiProjectWorkspace } from './useAiProjectWorkspace'
 
 function createHarness() {
   const root = 'C:/local/work'
-  const profiles: LlmProfileView[] = [{
-    id: 'profile-a', name: 'DeepSeek', provider: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat',
-    timeoutSeconds: 60, extraHeaderNames: [], createdAt: 'now', updatedAt: 'now', hasApiKey: true, hasCredentials: true
-  }]
   const project: AiProject = {
-    id: 'project-a', name: 'Work project', rootPath: root, language: 'javascript', profileId: 'profile-a', status: 'ready',
+    id: 'project-a', name: 'Work project', rootPath: root, language: 'javascript', agentCliId: 'codex', status: 'ready',
     pinned: false, createdAt: 'now', updatedAt: 'now'
   }
   const secondProject: AiProject = { ...project, id: 'project-b', name: 'Other project', importedScriptId: undefined }
@@ -51,6 +46,7 @@ function createHarness() {
       currentProject = { ...currentProject, name }
       return currentProject
     },
+    setProjectAgent: async (id: string, agentCliId: AiProjectCreateInput['agentCliId']) => { calls.push({ method: 'setProjectAgent', value: { id, agentCliId } }); return { ...project, agentCliId } },
     setProjectPinned: async (id: string, pinned: boolean) => {
       calls.push({ method: 'setProjectPinned', value: { id, pinned } })
       projects = projects.map((item) => item.id === id ? { ...item, pinned } : item)
@@ -74,8 +70,6 @@ function createHarness() {
     },
     cancelTurn: async (id: string) => { calls.push({ method: 'cancelTurn', value: id }); return true },
     onAgentEvent: (callback: (event: AiAgentEvent) => void) => { listeners.add(callback); return () => listeners.delete(callback) },
-    listProfiles: async (): Promise<LlmProfileListResult> => ({ profiles, activeProfileId: 'profile-a', credentialPersistent: true }),
-    listPresets: async () => [],
     emit: (event: AiAgentEvent) => listeners.forEach((listener) => listener(event)),
     setFolder: (value: string | null) => { folder = value },
     setRemoveResult: (value: boolean) => { removeResult = value },
@@ -91,7 +85,7 @@ test('creates a project from the selected folder and restores the saved project'
   const scope = effectScope()
   const state = scope.run(() => useAiProjectWorkspace(harness.api, () => 'project-new'))!
   await state.load()
-  await state.createProject({ name: 'Work project', language: 'javascript', profileId: 'profile-a' })
+  await state.createProject({ name: 'Work project', language: 'javascript', agentCliId: 'codex' })
 
   assert.equal(harness.calls[0]?.method, 'createProject')
   assert.equal(state.activeProject.value?.id, 'project-a')
@@ -99,12 +93,12 @@ test('creates a project from the selected folder and restores the saved project'
   scope.stop()
 })
 
-test('creates a project with a local Agent CLI instead of a model profile', async () => {
+test('creates a project with a selected local Agent CLI', async () => {
   const harness = createHarness()
   const scope = effectScope()
   const state = scope.run(() => useAiProjectWorkspace(harness.api, () => 'project-new'))!
   await state.load()
-  await state.createProject({ name: 'Codex project', language: 'javascript', profileId: '', agentCliId: 'codex' })
+  await state.createProject({ name: 'Codex project', language: 'javascript', agentCliId: 'codex' })
 
   const createCall = harness.calls.find((call) => call.method === 'createProject')
   assert.deepEqual(createCall?.value, {
@@ -122,12 +116,35 @@ test('creates a Claude Code project when its CLI protocol is discovered', async 
   const scope = effectScope()
   const state = scope.run(() => useAiProjectWorkspace(harness.api, () => 'project-new'))!
   await state.load()
-  await state.createProject({ name: 'Claude project', language: 'python', profileId: '', agentCliId: 'claude' })
+  await state.createProject({ name: 'Claude project', language: 'python', agentCliId: 'claude' })
 
   const createCall = harness.calls.find((call) => call.method === 'createProject')
   assert.deepEqual(createCall?.value, {
     name: 'Claude project', language: 'python', rootPath: 'C:/local/work', agentCliId: 'claude'
   })
+  scope.stop()
+})
+
+test('lets an existing project without a local Agent select an installed CLI', async () => {
+  const harness = createHarness()
+  const legacyProject = { ...harness.project, agentCliId: undefined }
+  const calls: Array<{ id: string; agentCliId: string }> = []
+  const api = {
+    ...harness.api,
+    getProject: async () => legacyProject,
+    setProjectAgent: async (id: string, agentCliId: 'codex' | 'claude' | 'gemini') => {
+      calls.push({ id, agentCliId })
+      return { ...legacyProject, agentCliId }
+    }
+  }
+  const scope = effectScope()
+  const state = scope.run(() => useAiProjectWorkspace(api))!
+  await state.load()
+  await state.openProject('project-a')
+  await state.setProjectAgent('codex')
+
+  assert.deepEqual(calls, [{ id: 'project-a', agentCliId: 'codex' }])
+  assert.equal(state.activeProject.value?.agentCliId, 'codex')
   scope.stop()
 })
 
@@ -230,7 +247,7 @@ test('explains when a running agent prevents project removal', async () => {
   const scope = effectScope()
   const state = scope.run(() => useAiProjectWorkspace(harness.api))!
   await state.load()
-  await state.createProject({ name: 'Work project', language: 'javascript', profileId: 'profile-a' })
+  await state.createProject({ name: 'Work project', language: 'javascript', agentCliId: 'codex' })
   harness.setRemoveResult(false)
 
   await state.removeProject('project-a')
@@ -245,7 +262,7 @@ test('renames, pins, and exports a project through workspace operations', async 
   const scope = effectScope()
   const state = scope.run(() => useAiProjectWorkspace(harness.api))!
   await state.load()
-  await state.createProject({ name: 'Work project', language: 'javascript', profileId: 'profile-a' })
+  await state.createProject({ name: 'Work project', language: 'javascript', agentCliId: 'codex' })
 
   await state.renameProject('project-a', 'Renamed project')
   await state.setProjectPinned('project-a', true)
@@ -282,28 +299,23 @@ test('unsubscribes the project event listener when its scope is disposed', () =>
   scope.stop()
   assert.equal(harness.listeners.size, 0)
 })
-test('sends attachment-only messages, keeps provider errors terminal and retries the saved user', async () => {
+test('keeps a failed local Agent turn terminal and retries the saved user', async () => {
   const harness = createHarness()
-  const asset = { id:'asset-1', name:'screen.png', kind:'image' as const, mimeType:'image/png', size:20 }
-  const savedUser = { id:'saved-user', projectId:'project-a', role:'user' as const, content:'', attachments:[asset], status:'complete' as const, createdAt:'now' }
-  const failed = { ...harness.turn, status:'error' as const, content:'Unsupported image' }
+  const savedUser = { id:'saved-user', projectId:'project-a', role:'user' as const, content:'Create a script', status:'complete' as const, createdAt:'now' }
+  const failed = { ...harness.turn, status:'error' as const, content:'CLI unavailable' }
   const requests: unknown[] = []
   const api = { ...harness.api,
-    pickAttachments: async () => [asset],
-    previewAttachment: async () => ({ metadata:asset, dataUrl:'data:image/png;base64,YQ==' }),
-    removeAttachment: async () => true,
     listProjectTurns: async () => requests.length ? [savedUser, failed] : [],
     startTurn: async (_id: string, _message: string, options: unknown) => { requests.push(options); harness.api.emit({type:'assistant_delta',projectId:'project-a',turnId:failed.id,text:'partial'}); return failed }
   }
   const scope = effectScope()
   const state = scope.run(() => useAiProjectWorkspace(api))!
   await state.openProject('project-a')
-  await state.addAttachments()
-  assert.equal(state.pendingAttachments.value.length, 1)
+  state.prompt.value = 'Create a script'
   await state.sendMessage()
-  assert.deepEqual(requests[0], { attachmentIds:['asset-1'] })
+  assert.equal(requests[0], undefined)
   assert.equal(state.turns.value.at(-1)?.status, 'error')
-  assert.equal(state.turns.value.at(-1)?.content, 'Unsupported image')
+  assert.equal(state.turns.value.at(-1)?.content, 'CLI unavailable')
   await state.retryMessage()
   assert.deepEqual(requests[1], { retryUserTurnId:'saved-user' })
   assert.equal(state.turns.value.filter(turn => turn.role === 'user').length, 1)

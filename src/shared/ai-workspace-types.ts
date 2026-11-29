@@ -18,7 +18,6 @@ export interface AiProject {
   name: string
   rootPath: string
   language: AiProjectLanguage
-  profileId?: string
   agentCliId?: LocalAgentCliId
   agentThreadId?: string
   importedScriptId?: string
@@ -48,8 +47,7 @@ export interface AiProjectCreateInput {
   name: string
   rootPath: string
   language: AiProjectLanguage
-  profileId?: string
-  agentCliId?: LocalAgentCliId
+  agentCliId: LocalAgentCliId
   importedScriptId?: string
 }
 

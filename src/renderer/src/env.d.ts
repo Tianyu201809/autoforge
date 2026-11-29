@@ -34,7 +34,6 @@ import type {
 import type { ScriptIcon, ScriptLifecycleEvent } from '../../shared/script-contract'
 import type { McpClientConfig, McpStatus } from '../../shared/mcp-types'
 import type { HubInstallProgress, HubPlugin, HubPluginListResult, HubPluginQuery, HubSession, HubTeam } from '../../shared/hub-types'
-import type { LlmProfile, LlmProfileListResult, LlmProfileView, LlmProviderPreset, LlmTestResult } from '../../shared/ai-types'
 import type { AiAgentEvent, AiProjectAttachment, AiAttachmentPreview, AiTurnOptions, AiProject, AiProjectCreateInput, AiProjectSummary, AiProjectTurn } from '../../shared/ai-workspace-types'
 import type { LocalAgentCli } from '../../shared/local-agent-cli-types'
 
@@ -112,6 +111,7 @@ export interface AutoforgeApi {
     listProjectTurns: (id: string) => Promise<AiProjectTurn[]>
     createProject: (input: Omit<AiProjectCreateInput, 'id'>) => Promise<AiProject>
     renameProject: (id: string, name: string) => Promise<AiProject | null>
+    setProjectAgent: (id: string, agentCliId: AiProjectCreateInput['agentCliId']) => Promise<AiProject | null>
     setProjectPinned: (id: string, pinned: boolean) => Promise<AiProject | null>
     removeProject: (id: string) => Promise<boolean>
     exportProjectTurns: (id: string) => Promise<string | null>
@@ -122,17 +122,6 @@ export interface AutoforgeApi {
     importProject: (projectId: string) => Promise<AiProjectTurn>
     cancelTurn: (projectId: string) => Promise<boolean>
     onAgentEvent: (callback: (event: AiAgentEvent) => void) => () => void
-    listProfiles: () => Promise<LlmProfileListResult>
-    listPresets: () => Promise<LlmProviderPreset[]>
-    upsertProfile: (input: { profile: Omit<LlmProfile, 'createdAt' | 'updatedAt'> }) => Promise<LlmProfileView>
-    deleteProfile: (id: string) => Promise<boolean>
-    setActiveProfile: (id: string) => Promise<LlmProfileListResult>
-    setCredentials: (
-      profileId: string,
-      credentials: { apiKey?: string; extraHeaders: Record<string, string> }
-    ) => Promise<LlmProfileView>
-    clearCredentials: (profileId: string) => Promise<LlmProfileView>
-    testProfile: (profileId: string) => Promise<LlmTestResult>
   }
   onHubScriptInstalled: (
     callback: (payload: { scriptId: string; name: string; status: 'installed' | 'updated' }) => void

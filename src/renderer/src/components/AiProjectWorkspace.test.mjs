@@ -5,9 +5,10 @@ import { describe, it } from 'node:test'
 const source = readFileSync(new URL('./AiProjectWorkspace.vue', import.meta.url), 'utf8')
 
 describe('AI project workspace view', () => {
-  it('supports folder-based project creation and model selection', () => {
+  it('supports folder-based project creation and local Agent selection', () => {
     assert.match(source, /chooseProjectFolder/)
-    assert.match(source, /profileId/)
+    assert.match(source, /本机 Agent/)
+    assert.doesNotMatch(source, /模型配置|API Key|模型配置凭据/)
     assert.match(source, /javascript/)
     assert.match(source, /python/)
   })

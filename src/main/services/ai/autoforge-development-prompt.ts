@@ -1,7 +1,7 @@
 import { AUTOFORGE_MANIFEST_VERSION, MANIFEST_FILENAME } from '../../../shared/script-contract'
 import type { AiProject } from '../../../shared/ai-workspace-types'
 
-/** Bundled with the app so every provider receives the contract without reading repository docs. */
+/** Bundled with the app so each local Agent CLI receives the contract without reading repository docs. */
 export function makeAutoforgeDevelopmentPrompt(language: AiProject['language']): string {
   const python = language === 'python'
   const manifest = {

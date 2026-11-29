@@ -1,19 +1,16 @@
 import { computed, onScopeDispose, reactive, ref } from 'vue'
 import type { AiAgentEvent, AiProjectAttachment, AiAttachmentPreview, AiProject, AiProjectLanguage, AiProjectSummary, AiProjectTurn } from '../../../shared/ai-workspace-types'
-import type { LlmProfileView } from '../../../shared/ai-types'
 import type { LocalAgentCli } from '../../../shared/local-agent-cli-types'
 import type { LocalAgentCliId } from '../../../shared/local-agent-cli-types'
 
 type AiWorkspaceApi = Pick<Window['autoforge']['ai'],
   'pickProjectFolder' | 'listProjects' | 'getProject' | 'listProjectTurns' | 'createProject' | 'renameProject' |
-  'setProjectPinned' | 'exportProjectTurns' | 'removeProject' | 'discoverLocalAgentClis' |
-  'pickAttachments' | 'previewAttachment' | 'removeAttachment' | 'startTurn' | 'importProject' | 'cancelTurn' | 'onAgentEvent' | 'listProfiles'>
+  'setProjectPinned' | 'setProjectAgent' | 'exportProjectTurns' | 'removeProject' | 'discoverLocalAgentClis' |
+  'pickAttachments' | 'previewAttachment' | 'removeAttachment' | 'startTurn' | 'importProject' | 'cancelTurn' | 'onAgentEvent'>
 
 interface AiWorkspaceDraft {
   name: string
   language: AiProjectLanguage
-  profileId: string
-  runtime: 'model' | 'agent-cli'
   agentCliId: string
 }
 
@@ -38,10 +35,7 @@ export function useAiProjectWorkspace(
   const projects = ref<AiProjectSummary[]>([])
   const activeProject = ref<AiProject | null>(null)
   const turns = ref<AiProjectTurn[]>([])
-  const profiles = ref<LlmProfileView[]>([])
-  const activeProfileId = ref<string | null>(null)
   const localAgentClis = ref<LocalAgentCli[]>([])
-  const credentialPersistent = ref(true)
   const loading = ref(false)
   const busy = ref(false)
   const error = ref('')
@@ -108,7 +102,7 @@ export function useAiProjectWorkspace(
   const checkResults = ref<CheckSummary[]>([])
   const importResult = ref<ImportSummary | null>(null)
   const creating = ref(false)
-  const projectDraft = reactive<AiWorkspaceDraft>({ name: '', language: 'javascript', profileId: '', runtime: 'model', agentCliId: '' })
+  const projectDraft = reactive<AiWorkspaceDraft>({ name: '', language: 'javascript', agentCliId: '' })
   const pendingFolder = ref<string | null>(null)
 
   function receiveEvent(event: AiAgentEvent): void {
@@ -146,14 +140,9 @@ export function useAiProjectWorkspace(
     loading.value = true
     error.value = ''
     try {
-      const [savedProjects, profileResult, discoveredAgents] = await Promise.all([
-        api.listProjects(), api.listProfiles(), api.discoverLocalAgentClis()
-      ])
+      const [savedProjects, discoveredAgents] = await Promise.all([api.listProjects(), api.discoverLocalAgentClis()])
       projects.value = savedProjects
-      profiles.value = profileResult.profiles
       localAgentClis.value = discoveredAgents
-      activeProfileId.value = profileResult.activeProfileId
-      credentialPersistent.value = profileResult.credentialPersistent
       const restoredId = preferredProjectId ?? activeProject.value?.id ?? savedProjects[0]?.id
       if (restoredId) await openProject(restoredId)
     } catch (cause) {
@@ -182,7 +171,6 @@ export function useAiProjectWorkspace(
           await previewAttachment(attachment)
         }
       })()
-      if (project.profileId) activeProfileId.value = project.profileId
       streamingText.value = ''
       activeTurnId.value = null
       const changedTurn = [...savedTurns].reverse().find((turn) => turn.changes?.length)
@@ -212,7 +200,7 @@ export function useAiProjectWorkspace(
     }
   }
 
-  async function createProject(input: Pick<AiWorkspaceDraft, 'name' | 'language' | 'profileId' | 'agentCliId'>): Promise<void> {
+  async function createProject(input: Pick<AiWorkspaceDraft, 'name' | 'language' | 'agentCliId'>): Promise<void> {
     error.value = ''
     try {
       const folder = pendingFolder.value ?? await chooseProjectFolder()
@@ -221,15 +209,13 @@ export function useAiProjectWorkspace(
         name: input.name,
         language: input.language,
         rootPath: folder,
-        ...(input.agentCliId ? { agentCliId: input.agentCliId as LocalAgentCliId } : { profileId: input.profileId })
+        agentCliId: input.agentCliId as LocalAgentCliId
       })
       activeProject.value = project
       onActiveProjectChange(project.id)
       pendingFolder.value = null
       projectDraft.name = ''
-      projectDraft.profileId = ''
       projectDraft.agentCliId = ''
-      projectDraft.runtime = 'model'
       creating.value = false
       await loadProjects()
       turns.value = []
@@ -243,6 +229,18 @@ export function useAiProjectWorkspace(
 
   async function loadProjects(): Promise<void> {
     projects.value = await api.listProjects()
+  }
+
+  async function setProjectAgent(agentCliId: LocalAgentCliId): Promise<void> {
+    const project = activeProject.value
+    if (!project) return
+    try {
+      const updated = await api.setProjectAgent(project.id, agentCliId)
+      if (updated && activeProject.value?.id === project.id) activeProject.value = updated
+      await loadProjects()
+    } catch (cause) {
+      error.value = cause instanceof Error ? cause.message : '无法更改项目 Agent'
+    }
   }
 
   async function renameProject(id: string, name: string): Promise<void> {
@@ -328,7 +326,7 @@ export function useAiProjectWorkspace(
       if (activeProject.value?.id !== project.id || disposed) return
       if (saved.length) turns.value = saved
       else turns.value.push(result)
-      if (result.status === 'error') error.value = '模型请求失败。消息和素材已保留，可重试；若模型不支持图片，请在输入框重新发送文字请求。'
+      if (result.status === 'error') error.value = '本机 Agent 任务失败。请检查 CLI 登录状态和项目权限后重试。'
       if (result.checks) checkResults.value = result.checks as CheckSummary[]
       if (result.importedScriptId) importResult.value = { ok: true, scriptId: result.importedScriptId, message: '脚本已导入 Autoforge' }
     } catch (cause) {
@@ -392,9 +390,9 @@ export function useAiProjectWorkspace(
   }
 
   return {
-    projects, activeProject, turns, profiles, activeProfileId, localAgentClis, credentialPersistent, loading, busy, error,
+    projects, activeProject, turns, localAgentClis, loading, busy, error,
     prompt, streamingText, activeTurnId, fileChanges, checkResults, importResult, creating, projectDraft, pendingFolder,
-    load, openProject, chooseProjectFolder, createProject, renameProject, setProjectPinned, exportProjectTurns,
+    load, openProject, chooseProjectFolder, createProject, renameProject, setProjectPinned, setProjectAgent, exportProjectTurns,
     pendingAttachments, attachmentPreviews, attaching, addAttachments, removeAttachment, previewAttachment, canRetry, retryMessage,
     removeProject, sendMessage, cancelTurn, importProject
   }

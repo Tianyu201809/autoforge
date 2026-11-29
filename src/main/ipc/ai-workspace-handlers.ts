@@ -15,6 +15,7 @@ export interface AiWorkspaceIpcService {
   listTurns(projectId: string): AiProjectTurn[]
   createProject(input: Omit<AiProjectCreateInput, 'id'>): Promise<AiProject>
   renameProject(id: string, name: string): AiProject | null
+  setProjectAgent(id: string, agentCliId: LocalAgentCliId): AiProject | null
   setProjectPinned(id: string, pinned: boolean): AiProject | null
   removeProject(id: string): boolean
   stageAttachments(projectId: string, paths: string[]): AiProjectAttachment[]
@@ -50,21 +51,19 @@ export function registerAiWorkspaceIpcHandlers(
       typeof value.rootPath !== 'string' || !value.rootPath.trim() ||
       typeof value.name !== 'string' || !value.name.trim() ||
       (value.language !== 'javascript' && value.language !== 'python') ||
-      Object.keys(value).some((key) => !['rootPath', 'name', 'language', 'profileId', 'agentCliId'].includes(key))
+      Object.keys(value).some((key) => !['rootPath', 'name', 'language', 'agentCliId'].includes(key))
     ) {
       throw new Error('项目输入无效')
     }
-    const profileId = typeof value.profileId === 'string' && value.profileId.trim() ? value.profileId.trim() : undefined
     const supportedAgentIds: LocalAgentCliId[] = ['codex', 'claude', 'gemini']
     const agentCliId = typeof value.agentCliId === 'string' && supportedAgentIds.includes(value.agentCliId as LocalAgentCliId)
       ? value.agentCliId as LocalAgentCliId
       : undefined
-    if ((profileId ? 1 : 0) + (agentCliId ? 1 : 0) !== 1 || (value.agentCliId !== undefined && !agentCliId)) throw new Error('请选择一个有效的模型或 Agent CLI')
+    if (!agentCliId) throw new Error('请选择一个有效的本机 Agent CLI')
     return service.createProject({
       rootPath: value.rootPath,
       name: value.name,
       language: value.language,
-      profileId,
       agentCliId
     })
   })
@@ -72,6 +71,11 @@ export function registerAiWorkspaceIpcHandlers(
     const projectId = requireId(id)
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 100) throw new Error('项目名称必须为 1 到 100 个字符')
     return service.renameProject(projectId, name)
+  })
+  register(IPC.AI_PROJECT_SET_AGENT, (_event, id, agentCliId) => {
+    const supportedAgentIds: LocalAgentCliId[] = ['codex', 'claude', 'gemini']
+    if (typeof agentCliId !== 'string' || !supportedAgentIds.includes(agentCliId as LocalAgentCliId)) throw new Error('请选择一个有效的本机 Agent CLI')
+    return service.setProjectAgent(requireId(id), agentCliId as LocalAgentCliId)
   })
   register(IPC.AI_PROJECT_SET_PINNED, (_event, id, pinned) => {
     if (typeof pinned !== 'boolean') throw new Error('置顶状态无效')

@@ -25,7 +25,7 @@ test('page navigation preserves a running chat and analysis until completion or 
     const page=await browser.newPage()
     page.on('pageerror',error=>console.log(error.message))
     await page.addInitScript(()=>{
-      const project={id:'p',name:'Project',rootPath:'C:/project',language:'javascript',profileId:'model',status:'ready'}
+      const project={id:'p',name:'Project',rootPath:'C:/project',language:'javascript',agentCliId:'codex',status:'ready'}
       const listeners=new Set();let turns=[];let finish;let started=0
       const run=async()=>{
         if(finish)throw Error('项目已有正在运行的任务')
@@ -39,7 +39,7 @@ test('page navigation preserves a running chat and analysis until completion or 
         }})
       }
       window.testAgent={complete:()=>finish?.('complete'),delta:text=>{for(const cb of listeners)cb({type:'assistant_delta',projectId:'p',turnId:'answer-'+started,text})},calls:()=>started}
-      window.autoforge={ai:{listProjects:async()=>[project],getProject:async()=>project,listProjectTurns:async()=>structuredClone(turns),listProfiles:async()=>({profiles:[],activeProfileId:'model',credentialPersistent:true}),discoverLocalAgentClis:async()=>[],onAgentEvent:cb=>{listeners.add(cb);return()=>listeners.delete(cb)},startTurn:run,importProject:run,cancelTurn:async()=>{finish?.('cancelled');return true}}}
+      window.autoforge={ai:{listProjects:async()=>[project],getProject:async()=>project,listProjectTurns:async()=>structuredClone(turns),discoverLocalAgentClis:async()=>[{id:'codex',name:'Codex',command:'codex',executablePath:'C:/tools/codex.exe',version:'codex',integration:'codex-app-server'}],onAgentEvent:cb=>{listeners.add(cb);return()=>listeners.delete(cb)},startTurn:run,importProject:run,cancelTurn:async()=>{finish?.('cancelled');return true}}}
     })
     await page.goto(server.resolvedUrls.local[0]+'navigation-test')
     page.setDefaultTimeout(8000)

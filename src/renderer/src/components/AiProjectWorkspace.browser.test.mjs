@@ -6,7 +6,7 @@ import vue from '@vitejs/plugin-vue'
 import { existsSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-test('workspace renders Markdown, attaches previews, sends and restores history', async () => {
+test('workspace renders Markdown, sends and restores history', async () => {
   const server = await createServer({ configFile:false, root:process.cwd(), plugins:[vue(), {
     name:'ai-test-harness',
     configureServer(server) {
@@ -22,23 +22,20 @@ test('workspace renders Markdown, attaches previews, sends and restores history'
   try {
     const page = await browser.newPage({viewport:{width:1440,height:960}})
     await page.addInitScript(() => {
-      const project={id:'project-a',name:'Test workspace',rootPath:'C:/project',language:'javascript',profileId:'p',status:'ready',pinned:false}
-      const asset={id:'asset-a',name:'reference.png',kind:'image',mimeType:'image/png',size:68}
-      const img='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+      const project={id:'project-a',name:'Test workspace',rootPath:'C:/project',language:'javascript',agentCliId:'codex',status:'ready',pinned:false}
       let turns=[{id:'first',projectId:project.id,role:'assistant',content:'# Plan\n\n- First\n- Second\n\n```js\nconst value = 1\n```',status:'complete'}]
       turns=JSON.parse(sessionStorage.getItem('turns') || 'null') ?? turns
       let listener=()=>{}
       window.autoforge={system:{openPath:async path=>{window.folderPath=path;return true},openInExternalEditor:async path=>{window.editorPath=path;return {ok:true}}},ai:{
         listProjects:async()=>[project,{...project,id:'project-b',name:'Other project',rootPath:'C:/other-project'}],getProject:async()=>project,listProjectTurns:async()=>structuredClone(turns),
-        listProfiles:async()=>({profiles:[{id:'p',name:'Vision',hasCredentials:true}],activeProfileId:'p',credentialPersistent:true}),discoverLocalAgentClis:async()=>[],
+        discoverLocalAgentClis:async()=>[{id:'codex',name:'Codex',command:'codex',executablePath:'C:/tools/codex.exe',version:'codex',integration:'codex-app-server'}],
         onAgentEvent:cb=>{listener=cb;return()=>{}},
-        pickAttachments:async()=>[asset],previewAttachment:async()=>({metadata:asset,dataUrl:img}),removeAttachment:async()=>true,
         startTurn:async(id,message,options)=>{
           window.sentOptions=options
           listener({type:'assistant_delta',projectId:id,turnId:'answer',text:'## Streaming'})
           await new Promise(resolve=>setTimeout(resolve,100))
           const answer={id:'answer',projectId:id,role:'assistant',status:'complete',content:'## Done\n\n|a|b|\n|---|---|\n|1|2|'}
-          turns=[...turns,{id:'user',projectId:id,role:'user',content:message,attachments:[asset],status:'complete'},answer]
+          turns=[...turns,{id:'user',projectId:id,role:'user',content:message,status:'complete'},answer]
           sessionStorage.setItem('turns',JSON.stringify(turns))
           return answer
         }
@@ -56,16 +53,12 @@ test('workspace renders Markdown, attaches previews, sends and restores history'
     await page.getByRole('menuitem',{name:'打开文件目录',exact:true}).click({timeout:2000})
     assert.equal(await page.evaluate(()=>window.folderPath),'C:/other-project')
     assert.equal(await page.getByRole('menu').count(),0)
-    await page.getByRole('button',{name:'添加素材',exact:true}).click()
-    await page.locator('.ai-composer .ai-attachment img').waitFor()
+    await page.locator('textarea').fill('Create a script')
     assert.equal(await page.getByRole('button',{name:'发送消息',exact:true}).isEnabled(),true)
     await page.getByRole('button',{name:'发送消息',exact:true}).click()
     await page.locator('.ai-markdown table').waitFor()
-    assert.deepEqual(await page.evaluate(()=>window.sentOptions),{attachmentIds:['asset-a']})
-    assert.equal(await page.locator('.ai-turn--user .ai-attachment img').count(),1)
-    assert.equal(await page.locator('.ai-composer .ai-attachment').count(),0)
+    assert.equal(await page.evaluate(()=>window.sentOptions),undefined)
     await page.reload()
     await page.locator('.ai-markdown table').waitFor()
-    await page.locator('.ai-turn--user .ai-attachment img').waitFor()
   } finally {await browser.close();await server.close()}
 })

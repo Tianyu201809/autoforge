@@ -83,20 +83,19 @@ userData/                     # autoforge-development 或 autoforge-production
 | `mcp/control-client` | MCP adapter 到主进程的 descriptor 发现、握手和断线重连 |
 | `mcp/tool-definitions` / `resource-definitions` | Agent 工具、只读 Resources、结果封装和错误转换 |
 | `run-event-store` / `mcp-audit` | session 快照、增量日志、终态等待和脱敏审计 |
-| `model-profile-service` / `model-credential-store` | 模型配置、provider 选择、连接测试与 safeStorage 凭据 |
-| `ai/*-provider` | OpenAI、Anthropic、Gemini、OpenAI-compatible 流式协议适配 |
+| `ai/local-agent-cli-discovery` / `codex-app-server` / `claude-cli-agent` / `gemini-acp-agent` | 发现本机 Agent CLI，并路由到已接入的会话协议 |
 | `ai-workspace-repository` | AI 项目元数据与对话轮次的 SQLite 持久化 |
 | `project-workspace` / `project-checks` | 所选目录内受限文本文件读写、包校验与固定语法检查 |
-| `agent-service` / `agent-tools` | 有界 Agent 工具循环、取消、冲突处理、默认 Autoforge 开发规范与手动构建导入 |
+| `agent-service` | 本机 Agent 会话、取消、冲突处理、默认 Autoforge 开发规范与手动构建导入 |
 | `WorkspaceShell` / `AiProjectWorkspace` | 项目优先主导航、对话工作区、文件变更与检查器 |
 
 ## AI 项目 Agent 数据流
 
-工作区选择本机文件夹（允许已有文件）→ preload IPC → 主进程校验目录并将项目与模型关联写入 SQLite → Agent Service 调用 ModelProfileService 和 Provider Adapter，并在每次请求中附加 Autoforge 开发规范 → Agent 使用受限工具列出、读取、写入项目文件。用户点击“导入脚本”后，主进程按需运行构建脚本、执行固定包校验与 JavaScript / Python 语法检查，再由 ScriptRegistry 导入或更新并返回脚本关联结果。
+工作区选择本机文件夹（允许已有文件）和已接入的本机 Agent CLI → preload IPC → 主进程校验目录并将项目与 Agent ID 写入 SQLite → Agent Service 通过对应 CLI 会话协议发送提示词与 Autoforge 开发规范 → Agent CLI 管理模型、工具和自身认证。用户点击“导入脚本”后，主进程按需运行构建脚本、执行固定包校验与 JavaScript / Python 语法检查，再由 ScriptRegistry 导入或更新并返回脚本关联结果。
 
 AI 项目列表支持重命名、SQLite 置顶、两步删除确认和本机 JSON 对话导出。导出包含轮次状态、检查及文件变更元数据，不包含项目目录内容、绝对目录路径或模型凭据。
 
-Agent 工具不能执行 shell 或生成的脚本。API 密钥和额外请求头值存放在主进程凭据存储中。移除项目只移除 Autoforge 元数据和会话。
+Autoforge 不保存模型 API Key，也不直接调用远程模型 API。升级时清理旧模型配置、旧模型凭据文件和项目表中的旧模型关联，项目对话继续保留。移除项目只移除 Autoforge 元数据和会话，不删除用户项目目录。
 
 ## Hub 一键安装数据流
 
@@ -285,7 +284,7 @@ Autoforge 渲染进程
 |------|------|
 | [v2.1.0 版本说明](./v2.1.0.md) | AI 项目工作区、手动构建导入与 Agent 开发规范 |
 | [v2.0.0 版本说明](./v2.0.0.md) | AI Agent、多模型与统一工作台 |
-| [AI 项目工作区技术文档](./features/ai-agent-workspace.md) | provider、受限文件操作、Agent 与导入链路 |
+| [AI 项目工作区技术文档](./features/ai-agent-workspace.md) | 本机 Agent CLI、受限文件操作、会话与导入链路 |
 | [v1.42.0 版本说明](./v1.42.0.md) | 历史版本（安装校验、JS 宿主进程、SQLite 原子落盘与环境变量加密） |
 | [v1.36.0 版本说明](./v1.36.0.md) | 分类筛选规则优化 |
 | [v1.35.0 版本说明](./v1.35.0.md) | 插件中心并发安装、分栏缓存与界面主题优化 |

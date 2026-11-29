@@ -88,14 +88,6 @@ export const IPC = {
 
   CONFIG_SET: 'config:set',
 
-  AI_PROFILES_LIST: 'ai:profiles:list',
-  AI_PROFILES_UPSERT: 'ai:profiles:upsert',
-  AI_PROFILES_DELETE: 'ai:profiles:delete',
-  AI_PROFILES_SET_ACTIVE: 'ai:profiles:set-active',
-  AI_PROFILES_SET_CREDENTIALS: 'ai:profiles:set-credentials',
-  AI_PROFILES_CLEAR_CREDENTIALS: 'ai:profiles:clear-credentials',
-  AI_PROFILES_TEST: 'ai:profiles:test',
-  AI_PRESETS_LIST: 'ai:presets:list',
 
   AI_PROJECT_PICK_FOLDER: 'ai:project:pick-folder',
   AI_PROJECTS_LIST: 'ai:projects:list',
@@ -103,6 +95,7 @@ export const IPC = {
   AI_PROJECT_TURNS_LIST: 'ai:project:turns:list',
   AI_PROJECT_CREATE: 'ai:project:create',
   AI_PROJECT_RENAME: 'ai:project:rename',
+  AI_PROJECT_SET_AGENT: 'ai:project:set-agent',
   AI_PROJECT_SET_PINNED: 'ai:project:set-pinned',
   AI_PROJECT_REMOVE: 'ai:project:remove',
   AI_PROJECT_EXPORT_TURNS: 'ai:project:export-turns',

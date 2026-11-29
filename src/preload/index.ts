@@ -37,7 +37,6 @@ import type { ScriptIcon, ScriptLifecycleEvent } from '../shared/script-contract
 import type { ScriptLanguage } from '../shared/script-language'
 import type { McpClientConfig, McpStatus } from '../shared/mcp-types'
 import type { HubInstallProgress, HubPlugin, HubPluginListResult, HubPluginQuery, HubSession, HubTeam } from '../shared/hub-types'
-import type { LlmProfile, LlmProfileListResult, LlmProfileView, LlmProviderPreset, LlmTestResult } from '../shared/ai-types'
 import type { AiAgentEvent, AiProjectAttachment, AiAttachmentPreview, AiTurnOptions, AiProject, AiProjectCreateInput, AiProjectSummary, AiProjectTurn } from '../shared/ai-workspace-types'
 import type { LocalAgentCli } from '../shared/local-agent-cli-types'
 
@@ -121,6 +120,8 @@ const autoforge = {
       ipcRenderer.invoke(IPC.AI_PROJECT_CREATE, input),
     renameProject: (id: string, name: string): Promise<AiProject | null> =>
       ipcRenderer.invoke(IPC.AI_PROJECT_RENAME, id, name),
+    setProjectAgent: (id: string, agentCliId: AiProjectCreateInput['agentCliId']): Promise<AiProject | null> =>
+      ipcRenderer.invoke(IPC.AI_PROJECT_SET_AGENT, id, agentCliId),
     setProjectPinned: (id: string, pinned: boolean): Promise<AiProject | null> =>
       ipcRenderer.invoke(IPC.AI_PROJECT_SET_PINNED, id, pinned),
     removeProject: (id: string): Promise<boolean> => ipcRenderer.invoke(IPC.AI_PROJECT_REMOVE, id),
@@ -136,20 +137,7 @@ const autoforge = {
       const handler = (_event: IpcRendererEvent, payload: AiAgentEvent) => callback(payload)
       ipcRenderer.on(IPC.EVENT_AI_AGENT, handler)
       return () => ipcRenderer.removeListener(IPC.EVENT_AI_AGENT, handler)
-    },
-    listProfiles: (): Promise<LlmProfileListResult> => ipcRenderer.invoke(IPC.AI_PROFILES_LIST),
-    listPresets: (): Promise<LlmProviderPreset[]> => ipcRenderer.invoke(IPC.AI_PRESETS_LIST),
-    upsertProfile: (input: { profile: Omit<LlmProfile, 'createdAt' | 'updatedAt'> }): Promise<LlmProfileView> =>
-      ipcRenderer.invoke(IPC.AI_PROFILES_UPSERT, input),
-    deleteProfile: (id: string): Promise<boolean> => ipcRenderer.invoke(IPC.AI_PROFILES_DELETE, id),
-    setActiveProfile: (id: string): Promise<LlmProfileListResult> => ipcRenderer.invoke(IPC.AI_PROFILES_SET_ACTIVE, id),
-    setCredentials: (
-      profileId: string,
-      credentials: { apiKey?: string; extraHeaders: Record<string, string> }
-    ): Promise<LlmProfileView> => ipcRenderer.invoke(IPC.AI_PROFILES_SET_CREDENTIALS, profileId, credentials),
-    clearCredentials: (profileId: string): Promise<LlmProfileView> =>
-      ipcRenderer.invoke(IPC.AI_PROFILES_CLEAR_CREDENTIALS, profileId),
-    testProfile: (profileId: string): Promise<LlmTestResult> => ipcRenderer.invoke(IPC.AI_PROFILES_TEST, profileId)
+    }
   },
   onHubScriptInstalled: (
     callback: (payload: { scriptId: string; name: string; status: 'installed' | 'updated' }) => void
